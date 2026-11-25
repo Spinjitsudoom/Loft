@@ -14,6 +14,7 @@ something; when nothing was found, the message says which didn't answer.
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
@@ -71,14 +72,20 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", comic: bool = False,
-           lang: str = "") -> list[dict]:
-    has_title = bool((title or "").strip())
-    if not has_title and len(normal_isbn(isbn)) not in (10, 13):
-        raise ValueError("Give a title or an ISBN to look for")
-    openlibrary._allowed(cfg)
-    query = {"title": title, "author": author, "isbn": isbn}
-    ask_anilist = ("AniList", partial(anilist.search, cfg, title=title, author=author))
+STOPWORDS = {"a", "an", "the", "and", "of", "in", "on", "to", "for", "de", "la", "le", "el", "der", "die", "das"}
+
+
+def _words(title: str) -> set[str]:
+    return {w for w in re.findall(r"[^\W_]+", (title or "").casefold()) if w not in STOPWORDS and len(w) > 1}
+
+
+def resembles(title: str, other: str) -> bool:
+    """Whether two titles could be the same book: a word in common, or nothing to compare with."""
+    a, b = _words(title), _words(other)
+    return not a or not b or bool(a & b)
+
+
+def _sources(cfg: Config, query: dict, *, comic: bool, has_title: bool) -> list[tuple[str, object]]:
     sources = []
     if hardcover.key(cfg):
         sources.append(("Hardcover", partial(hardcover.search, cfg, **query)))
@@ -88,8 +95,45 @@ def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", co
         sources.append(("ISBNdb", partial(isbndb.search, cfg, **query)))
     sources.append(("Open Library", partial(_open_library, cfg, **query)))
     if comic and has_title:
-        sources.append(ask_anilist)
-    results = _ask(sources)
+        sources.append(("AniList", partial(anilist.search, cfg, title=query["title"], author=query["author"])))
+    return sources
+
+
+def _same(c: dict) -> tuple:
+    return (c.get("isbn") or "",) if c.get("isbn") else (c.get("title", "").casefold(), c.get("published", ""))
+
+
+def _together(by_isbn, by_title, title: str):
+    """A source's matches by ISBN (those whose title could be this book's), then by title, each once.
+    A file's ISBN is sometimes another book's: by ISBN alone that finds the other book."""
+    titled = {name: (matches, error) for name, matches, error in by_title}
+    joined = []
+    for name, matches, error in by_isbn:
+        extra, extra_error = titled.pop(name, ([], None))
+        seen, both = set(), []
+        for c in [c for c in matches if resembles(title, c.get("title", ""))] + extra:
+            if _same(c) not in seen:
+                seen.add(_same(c))
+                both.append(c)
+        joined.append((name, both, None if both else error or extra_error))
+    return joined + [(name, matches, error) for name, (matches, error) in titled.items()]
+
+
+def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", comic: bool = False,
+           lang: str = "") -> list[dict]:
+    has_title = bool((title or "").strip())
+    by_isbn = len(normal_isbn(isbn)) in (10, 13)
+    if not has_title and not by_isbn:
+        raise ValueError("Give a title or an ISBN to look for")
+    openlibrary._allowed(cfg)
+    query = {"title": title, "author": author, "isbn": isbn}
+    ask_anilist = ("AniList", partial(anilist.search, cfg, title=title, author=author))
+    first = _sources(cfg, query, comic=comic, has_title=has_title)
+    # With an ISBN and a title, both are looked for: the title too, in case the ISBN is another book's.
+    second = _sources(cfg, {**query, "isbn": ""}, comic=False, has_title=False) if by_isbn and has_title else []
+    results = _ask(first + second)
+    if second:
+        results = _together(results[:len(first)], results[len(first):], title)
     if has_title and not comic and not any(found for _, found, _ in results):
         results += _ask([ask_anilist])
 
