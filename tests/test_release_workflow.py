@@ -1,0 +1,47 @@
+"""The release workflow: one tag builds every download, Loft Lite included, and publishes them only
+when all of them built. (Read as text, so no YAML library is needed.)"""
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS = ROOT / ".github" / "workflows"
+RELEASE = (WORKFLOWS / "release.yml").read_text()
+
+
+def job(name: str) -> str:
+    """The text of one job, up to the next job."""
+    m = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", RELEASE, re.M | re.S)
+    assert m, f"no {name} job"
+    return m[1]
+
+
+def test_a_version_job_checks_the_tag_and_works_out_the_android_code():
+    v = job("version")
+    assert "pyproject.toml" in v and "GITHUB_REF_NAME" in v
+    assert "10000" in v and "100" in v
+
+
+def test_loft_lite_is_built_and_signed_by_the_workflow():
+    a = job("android")
+    assert "android-lite/build.sh" in a
+    assert "secrets.ANDROID_KEYSTORE_BASE64" in a and "secrets.ANDROID_KEYSTORE_PASSWORD" in a
+    assert "LOFT_KEYSTORE" in a and "loft-lite-" in a
+
+
+def test_the_release_is_published_only_when_everything_built():
+    r = job("release")
+    needs = re.search(r"needs: \[(.*?)\]", r)[1]
+    assert {"server", "desktop", "android", "version"} <= {n.strip() for n in needs.split(",")}
+    assert "gh release create" in r and "--draft" not in r
+    assert "SHA256SUMS.txt" in r
+
+
+def test_setup_uv_is_pinned_to_a_full_version():
+    for wf in WORKFLOWS.glob("*.yml"):
+        for ref in re.findall(r"astral-sh/setup-uv@(\S+)", wf.read_text()):
+            assert re.fullmatch(r"v\d+\.\d+\.\d+", ref), f"{wf.name}: setup-uv@{ref}"
+
+
+def test_the_apk_is_no_longer_attached_by_hand():
+    assert not (ROOT / "packaging" / "attach-apk.sh").exists()

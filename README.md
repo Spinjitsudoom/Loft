@@ -72,16 +72,26 @@ node node_modules/electron/install.js && npm start`; to package it: `npm run dis
 
 ## Updates
 
-Loft checks for a new version once a day (turn it off in **Library settings → Loft version**).
-- **The standalone server** downloads it, then admins are told it's ready; **Restart to update**
-  swaps it in (the old version is kept beside it as `loft-server.previous`).
-- **Docker and source installs** are told a new version is out (update them the way you installed them).
-- **The desktop app** on Windows and as an AppImage downloads it and asks to restart; on macOS, and
-  from a .deb or .rpm, it offers the download page.
-- **Loft Lite** downloads it and asks; Android shows its own install screen to confirm.
+Every part of Loft looks for a new version every 6 hours and keeps itself up to date. Only Loft's
+release page on GitHub is asked; nothing about your library is sent.
+- **The standalone server** (and the Windows setup) downloads it, then installs it by itself at
+  night once nobody has read for 30 minutes (after three days without such a night, any quiet
+  half hour). Turn **Install updates by themselves** off in **Library settings → Loft version** to
+  choose the moment with **Restart to update** instead.
+- **A copy run from source** (a git checkout) is told; **Update** pulls the new code (only when the
+  copy has no changes of its own) and restarts. It never updates by itself.
+- **Docker** is told a new version is out: `docker compose pull && docker compose up -d`.
+- **The desktop app** on Windows and Linux downloads it quietly and installs it when you close Loft
+  (a notification lets you restart into it sooner). On a Mac it downloads the new .dmg to Downloads
+  and opens it, for you to drag Loft into Applications.
+- **Loft Lite** checks in the background and shows a notification, "Loft Lite 0.2.1 is ready. Tap
+  to install."; Android asks you to confirm.
 
-Only Loft's release page on GitHub is asked; nothing about your library is sent. Releasing: push a
-`v*` tag (the Release workflow drafts it), run `bash packaging/attach-apk.sh <tag>`, then publish.
+**Releasing:** run the Release workflow by hand first (`gh workflow run release.yml`): a trial that
+builds everything and publishes nothing. Then push a `v*` tag matching `pyproject.toml`'s version;
+the workflow builds every download, Loft Lite signed with the release key (kept in the
+`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` secrets), and publishes the release once
+all of them built.
 
 ## Away from home
 
