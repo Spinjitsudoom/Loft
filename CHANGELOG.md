@@ -14,6 +14,12 @@
 - Releasing: a `v*` tag builds every download, Loft Lite signed by the workflow, and publishes
   the release only when all of them built. Test builds (`0.2.1-test1`) count as older than their
   release.
+- `install.sh` installs the Linux server with one command (`curl … | bash`): a systemd service
+  that starts with the computer (a user service without sudo), checked against SHA256SUMS,
+  `--uninstall` to remove it. It refuses clearly on ARM, old systems (glibc before 2.35) and a
+  busy port.
+- The Docker instructions work on a fresh Ubuntu server: Docker from get.docker.com, the compose
+  file saved as `compose.yaml`, and what goes wrong with Ubuntu's `docker.io` and the Docker snap.
 - Fixed: a lookup for a book whose file carries another book's ISBN now also searches by title.
 
 ## 0.2.0 (2026-11-24)

@@ -25,12 +25,29 @@ runs in the background with an icon by the clock, and starts with Windows), the 
 for Android. The release page says
 what each system asks the first time.
 
-### With Docker (any Linux server, NAS or Raspberry Pi)
+### On a Linux server (Ubuntu 22.04, Debian 12 or newer, 64-bit PCs)
 
-Change the books path in `compose.yaml`, then:
+One command installs Loft, keeps it running in the background and starts it with the computer:
 
 ```bash
-docker compose up -d
+curl -fsSL https://raw.githubusercontent.com/Spinjitsudoom/Loft/master/install.sh | bash
+```
+
+Run it as yourself (it asks for your password once, for the background service). Then open
+`http://<that computer>:4545`. Loft updates itself from then on. Run it again to repair Loft;
+`bash -s -- --uninstall` instead of `bash` removes it and keeps your library data.
+
+### With Docker (any Linux server, NAS or Raspberry Pi)
+
+On a server without Docker yet, install it with Docker's own script (Ubuntu's `docker.io` package
+has no `docker compose`, and the Docker snap can only see your home folder):
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+mkdir loft && cd loft
+curl -fsSL -o compose.yaml https://github.com/Spinjitsudoom/Loft/releases/latest/download/loft-compose.yaml
+nano compose.yaml        # change /path/to/your/books to your books folder
+sudo docker compose up -d
 ```
 
 and open `http://<that computer>:4545`. More in [docs/docker.md](docs/docker.md).

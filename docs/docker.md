@@ -6,13 +6,36 @@ work with it the same way.
 
 ## Start it
 
-Loft's image is `ghcr.io/spinjitsudoom/loft` (`latest`, or a version such as `0.1.7`). Take
-`compose.yaml` (from this folder, or `loft-compose.yaml` from a
-[release](https://github.com/Spinjitsudoom/Loft/releases/latest)), change the books path in it to
-yours, then:
+Loft's image is `ghcr.io/spinjitsudoom/loft` (`latest`, or a version such as `0.2.1`).
+
+**1. Docker, with Compose.** On a server that doesn't have it yet, use Docker's own script:
 
 ```bash
-docker compose up -d
+curl -fsSL https://get.docker.com | sudo sh
+```
+
+Two ways of getting Docker on Ubuntu don't work as they are:
+
+- Ubuntu's `docker.io` package has no Compose: `docker compose up -d` then says "unknown
+  shorthand flag: 'd'". Add it with `sudo apt install docker-compose-v2`.
+- The Docker snap (offered while installing Ubuntu Server) can only see folders in your home
+  folder: books in `/srv` or `/mnt` fail with "read-only file system".
+
+**2. Loft's compose file,** saved as `compose.yaml` in a folder of its own (that's the name
+`docker compose` looks for):
+
+```bash
+mkdir loft && cd loft
+curl -fsSL -o compose.yaml https://github.com/Spinjitsudoom/Loft/releases/latest/download/loft-compose.yaml
+```
+
+**3. Your books folder:** change `/path/to/your/books` in `compose.yaml` to it (`nano compose.yaml`).
+
+**4. Start it** (`sudo` until you're in the `docker` group: `sudo usermod -aG docker $USER`, then
+log in again):
+
+```bash
+sudo docker compose up -d
 ```
 
 Open `http://<that computer's address>:4545`. The first person to open it makes the admin

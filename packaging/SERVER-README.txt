@@ -19,6 +19,9 @@ Start it
                 xattr -dr com.apple.quarantine .
             run inside this folder, then start it again.
   Linux:    in a terminal, go into this folder and run   ./loft-server
+            On a server, to keep it running in the background and start it with the computer,
+            install it with one command instead:
+              curl -fsSL https://raw.githubusercontent.com/Spinjitsudoom/Loft/master/install.sh | bash
 
 Then open http://localhost:4545 in a browser (from other devices: this computer's address, port
 4545). The first person to open it creates the admin account, then chooses the books folder in
@@ -26,10 +29,13 @@ Library settings.
 
 Updates
 -------
-Once a day Loft checks for a new version and downloads it. Admins see "Loft x.y.z is ready" in
-the notifications and in Library settings, where Restart to update swaps it in (the old version is
-kept beside this folder as loft-server.previous; on Windows, a copy installed with the setup is
-updated by the next setup instead). On Windows the tray icon also says so, with Update in its menu. Loft needs to be allowed to write to the folder this one is in.
+Every 6 hours Loft checks for a new version and downloads it, then installs it by itself at
+night (between 2 and 6, once nobody has read for half an hour; any quiet half hour after three
+days). Admins see "Loft x.y.z is ready" in the notifications and in Library settings, where
+Restart to update installs it straight away, and Install updates by themselves turns the night
+install off. The old version is kept beside this folder as loft-server.previous; on Windows, a copy
+installed with the setup is updated by the next setup instead. On Windows the tray icon also says
+so, with Update in its menu. Loft needs to be allowed to write to the folder this one is in.
 Turn checking off in Library settings.
 
 Settings

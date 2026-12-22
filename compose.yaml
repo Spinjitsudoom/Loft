@@ -1,4 +1,6 @@
-# Loft with Docker Compose:   docker compose up -d   then open http://<this computer>:4545
+# Loft with Docker Compose. Save this file as compose.yaml in a folder of its own, change the books
+# path below, then run   sudo docker compose up -d   and open http://<this computer>:4545
+# (or keep its name and run   sudo docker compose -f loft-compose.yaml up -d).
 # The first person to open it makes the admin account. See docs/docker.md for more.
 # On ZimaOS or CasaOS, import docker/zimaos.yaml instead (it's attached to every release too).
 services:
