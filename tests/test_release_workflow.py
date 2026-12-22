@@ -52,3 +52,14 @@ def test_a_tag_without_the_signing_key_stops_the_release():
     a = job("android")
     guard = re.search(r'if \[ -z "\$KEYSTORE" \] && \[ "\$\{GITHUB_REF_TYPE\}" = "tag" \].*?exit 1', a, re.S)
     assert guard, "the android job must fail a tag build when ANDROID_KEYSTORE_BASE64 is empty"
+
+
+def test_windows_setup_takes_a_test_build_version():
+    """Inno Setup's VersionInfoVersion takes numbers only: a test build (0.2.2rc1) gives it 0.2.2."""
+    import re
+    iss = (ROOT / "packaging" / "windows" / "loft-server.iss").read_text()
+    build = (ROOT / "packaging" / "build_server.py").read_text()
+    assert "VersionInfoVersion={#FileVersion}" in iss
+    assert '/DFileVersion=' in build
+    numbers = re.search(r'FILE_VERSION = re\.match\(r"([^"]+)"', build)
+    assert numbers and re.match(numbers[1], "0.2.2rc1")[0] == "0.2.2"

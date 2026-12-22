@@ -12,6 +12,10 @@
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z
 #endif
+; Windows' file version takes numbers only: a test build (0.2.2rc1) passes /DFileVersion=0.2.2.
+#ifndef FileVersion
+  #define FileVersion AppVersion
+#endif
 #ifndef SourceDir
   #error Pass /DSourceDir=<the built loft-server folder>
 #endif
@@ -31,7 +35,7 @@ AppPublisher=Spinjitsudoom
 AppPublisherURL=https://github.com/Spinjitsudoom/Loft
 AppSupportURL=https://github.com/Spinjitsudoom/Loft/issues
 AppUpdatesURL=https://github.com/Spinjitsudoom/Loft/releases
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#FileVersion}
 DefaultDirName={localappdata}\Programs\Loft Server
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest

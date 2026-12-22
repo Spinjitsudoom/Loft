@@ -355,7 +355,10 @@ def test_every_part_has_the_same_version():
     server = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
     desktop = json.loads((root / "desktop" / "package.json").read_text())["version"]
     android = re.search(r'VERSION_NAME:-([0-9.]+)\}', (root / "android-lite" / "build.sh").read_text())[1]
-    assert server == desktop == android
+    # A test build is spelt 0.2.2rc1 for Python and 0.2.2-rc1 for npm: the same version either way.
+    # (Loft Lite's local default carries only the number; a release passes the whole version.)
+    assert updates.parse(server) == updates.parse(desktop)
+    assert updates.parse(server)[:3] == updates.parse(android)[:3]
 
 
 NOTES = [

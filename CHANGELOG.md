@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2rc1 (2026-12-22, test build)
+
+- Audiobooks from LibriVox: a Listen page (for everyone, while online lookups are on) searches
+  LibriVox's recordings on archive.org; Play keeps the recording in Loft as an audiobook and plays
+  it from archive.org (nothing is stored on the server). A player bar along the bottom keeps
+  playing across Loft: chapters, back 15 s and forward 30 s, speed, sleep timer, Media Session.
+- Your place in an audiobook is saved on the server as reading progress, so listening checks the
+  book out, shows in Continue and finishes and returns it like reading does. Audiobooks stay out
+  of the library's own lists (stacks, search, home rows, the check, autofill) and scans never
+  remove them.
+
 ## 0.2.1 (2026-12-22)
 
 - Updates look after themselves. Everything checks every 6 hours. The server installs a downloaded

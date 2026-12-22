@@ -14,7 +14,7 @@ BT="$SDK/build-tools/${BUILD_TOOLS:-34.0.0}"
 JAR="$SDK/platforms/android-34/android.jar"
 APP=app/src/main
 OUT=build
-VERSION_NAME="${VERSION_NAME:-0.2.1}"
+VERSION_NAME="${VERSION_NAME:-0.2.2}"
 # The version code follows the name: major*10000 + minor*100 + patch (0.2.1 is 201; a test build,
 # 0.2.1-test1, has its release's code).
 IFS=. read -r _MAJOR _MINOR _PATCH <<< "${VERSION_NAME%%-*}"

@@ -1,6 +1,6 @@
 [project]
 name = "loft"
-version = "0.2.1"
+version = "0.2.2rc1"
 description = "A self-hosted ebook library with pages that turn like paper"
 readme = "README.md"
 license = "AGPL-3.0-or-later"

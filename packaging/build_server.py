@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import PyInstaller.__main__
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+FILE_VERSION = re.match(r"\d+\.\d+\.\d+", VERSION)[0]   # numbers only, for Windows (a test build 0.2.2rc1 is 0.2.2)
 SYSTEM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 ARCH = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
 NAME = f"loft-server-{VERSION}-{SYSTEM}-{ARCH}"
@@ -100,7 +102,7 @@ def windows_setup(folder: Path, dist: Path, work: Path) -> None:
             raise SystemExit("Inno Setup 6 (ISCC.exe) is needed to build the Windows setup")
         print("Inno Setup 6 isn't installed: skipping the Windows setup")
         return
-    subprocess.run([iscc, "/Q", f"/DAppVersion={VERSION}", f"/DSourceDir={folder}", f"/DOutputDir={dist}",
+    subprocess.run([iscc, "/Q", f"/DAppVersion={VERSION}", f"/DFileVersion={FILE_VERSION}", f"/DSourceDir={folder}", f"/DOutputDir={dist}",
                     f"/DOutputName={NAME}-setup", f"/DIconFile={work / 'loft.ico'}",
                     str(ROOT / "packaging" / "windows" / "loft-server.iss")], check=True)
     print(f"Built {dist / (NAME + '-setup.exe')}")

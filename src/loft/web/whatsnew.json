@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.2.2rc1",
+    "date": "2026-12-22",
+    "new": [
+      {
+        "title": "Listen to audiobooks",
+        "text": "The headphones at the top open Listen: free audiobooks from LibriVox, read aloud by volunteers. Search by title or author and press Play. The player along the bottom keeps playing while you move around Loft, with chapters, speed, a sleep timer and your phone’s lock-screen controls."
+      },
+      {
+        "title": "Your place, on every device",
+        "text": "Loft keeps where you are in each audiobook, so you can carry on from another device. An audiobook you start is checked out to you and shows in Continue, like a book you’re reading."
+      }
+    ]
+  },
+  {
     "version": "0.2.1",
     "date": "2026-12-22",
     "new": [
