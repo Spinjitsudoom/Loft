@@ -528,3 +528,89 @@ def test_leftovers_of_a_test_build_update_are_cleared(cfg, windows_setup_install
     done.mkdir()
     updates.tidy(cfg)
     assert not done.exists()
+
+
+# ---------- a source copy (a git checkout) updates with git, when asked ----------
+
+class GitCopy:
+    def __init__(self):
+        self.calls, self.downloads = [], []
+        self.status, self.pull_code, self.restarted = "", 0, False
+
+
+@pytest.fixture
+def git_copy(release, monkeypatch, tmp_path):
+    import subprocess as sp
+    copy = GitCopy()
+    source = tmp_path / "source"
+    (source / ".git").mkdir(parents=True)
+    monkeypatch.setattr(updates, "SOURCE", source)
+    monkeypatch.delenv("LOFT_UPDATES_INSTALL", raising=False)
+    monkeypatch.setattr(updates.shutil, "which", lambda name: f"/usr/bin/{name}")
+    copy.uv = "/usr/bin/uv"
+
+    def run(args, **kw):
+        copy.calls.append(list(args))
+        if args[3:4] == ["status"]:
+            return sp.CompletedProcess(args, 0, copy.status, "")
+        if args[3:4] == ["pull"]:
+            return sp.CompletedProcess(args, copy.pull_code, "", "not possible to fast-forward" if copy.pull_code else "")
+        return sp.CompletedProcess(args, 0, "", "")
+    monkeypatch.setattr(updates.subprocess, "run", run)
+    monkeypatch.setattr(updates, "_download", lambda url, to: copy.downloads.append(url))
+    monkeypatch.setattr(updates, "_restart_in_place", lambda: setattr(copy, "restarted", True))
+    return copy
+
+
+def test_a_source_copy_is_told_and_offered_update(cfg, release, git_copy):
+    updates.check(cfg)
+    s = updates.status(cfg)
+    assert s["how"] == "git" and s["ready"] is True and s["can_install"] is True
+    assert git_copy.downloads == []   # nothing is downloaded: git brings the code
+
+
+def test_update_pulls_syncs_and_restarts(cfg, release, git_copy):
+    updates.check(cfg)
+    updates._update_git("0.1.2")
+    git = ["git", "-C", str(updates.SOURCE)]
+    assert [c[:3] for c in git_copy.calls] == [git, git, [git_copy.uv, "sync", "--frozen"]]
+    assert git_copy.calls[1][3:] == ["pull", "--ff-only"]
+    assert git_copy.restarted
+
+
+def test_a_changed_copy_isnt_pulled(cfg, release, git_copy):
+    git_copy.status = " M src/loft/app.py\n"
+    with pytest.raises(ValueError, match="This copy has changes of its own"):
+        updates._update_git("0.1.2")
+    assert len(git_copy.calls) == 1 and not git_copy.restarted
+
+
+def test_a_failed_pull_doesnt_restart(cfg, release, git_copy):
+    git_copy.pull_code = 1
+    with pytest.raises(ValueError, match="git pull failed"):
+        updates._update_git("0.1.2")
+    assert not git_copy.restarted
+
+
+def test_a_source_copy_never_installs_by_itself(cfg, release, git_copy, quiet, monkeypatch):
+    updates.check(cfg)
+    updates._save(cfg, ready_at=0)
+    quiet(31 * 60)
+    monkeypatch.setattr(updates, "_update_git", lambda *a, **k: pytest.fail("pulled by itself"))
+    assert updates.auto_install(cfg, now=at(3)) is False
+
+
+def test_update_route_reports_a_changed_copy(cfg, release, git_copy):
+    admin = auth.create_user(cfg, "ann", "correct horse battery", admin=True)
+    client = TestClient(create_app(cfg, scan_on_start=False))
+    updates.check(cfg)
+    git_copy.status = " M src/loft/app.py\n"
+    r = client.post("/api/updates/install", headers={"Authorization": f"Bearer {auth.make_token(cfg, admin)}"})
+    assert r.status_code == 409 and "changes of its own" in r.json()["detail"]
+    assert not git_copy.restarted
+
+
+def test_a_source_copy_asks_the_admin_to_update(cfg, release, git_copy):
+    auth.create_user(cfg, "ann", "correct horse battery", admin=True)
+    updates.check(cfg)
+    assert admin_notes(cfg) == ["Loft 0.1.2 is out: update this copy in Library settings"]

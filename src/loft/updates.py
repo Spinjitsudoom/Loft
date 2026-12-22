@@ -57,6 +57,7 @@ NIGHT = range(2, 6)             # hours (server clock) an update may install its
 PATIENCE = 3 * 86400            # after this long without a quiet night, any quiet half hour
 RETRY = 20 * 3600               # after an unattended install that didn't take, wait this long
 
+SOURCE = Path(__file__).resolve().parents[2]  # Loft's source folder, when it runs from a git checkout
 _lock = threading.Lock()        # one check or download at a time
 
 
@@ -111,6 +112,19 @@ def by_setup() -> bool:
     """Whether this copy was installed on Windows with the setup (which leaves its uninstaller here)."""
     home = install_dir()
     return bool(sys.platform == "win32" and home and (home / "unins000.exe").is_file())
+
+
+def install_kind() -> str:
+    """How this copy was installed, which decides how it updates: "setup" (Windows setup), "folder"
+    (the standalone server, swapped in), "git" (a source checkout: git pull, only when asked) or
+    "other" (Docker and the rest: only told)."""
+    if by_setup():
+        return "setup"
+    if can_install():
+        return "folder"
+    if not install_dir() and (SOURCE / ".git").exists() and shutil.which("git"):
+        return "git"
+    return "other"
 
 
 def can_install() -> bool:
@@ -175,14 +189,19 @@ def status(cfg: Config) -> dict:
     current = current_version()
     latest = state.get("latest") or ""
     is_newer = newer(latest, current)
-    ready = bool(is_newer and state.get("ready") == latest and can_install() and _staged(latest).is_file())
+    how = install_kind()
+    if how == "git":
+        ready = is_newer
+    else:
+        ready = bool(is_newer and state.get("ready") == latest and can_install() and _staged(latest).is_file())
     return {
+        "how": how,
         "current": current,
         "latest": latest if is_newer else current,
         "newer": is_newer,
         "notes_url": state.get("notes_url", "") if is_newer else "",
         "notes": release_notes(state.get("notes"), current, latest) if is_newer else [],
-        "can_install": can_install(),
+        "can_install": how != "other",
         "downloading": bool(is_newer and state.get("downloading")),
         "ready": ready,
         "checked_at": state.get("checked_at"),
@@ -255,7 +274,7 @@ def check(cfg: Config, download: bool = True) -> dict:
             except Exception as e:
                 log.warning("Downloading Loft %s failed: %s", version, e)
                 _save(cfg, downloading=False, error=f"Loft {version} couldn’t be downloaded; it will try again later.")
-        if download or not can_install():  # otherwise the download that follows tells them
+        if download or not can_install():  # otherwise the download that follows tells them (git: nothing to download)
             _tell_admins(cfg, version)
         return status(cfg)
 
@@ -369,6 +388,8 @@ def _tell_admins(cfg: Config, version: str) -> None:
     from .libsettings import get_library
     if not ready:
         text = f"Loft {version} is out"
+    elif install_kind() == "git":
+        text = f"Loft {version} is out: update this copy in Library settings"
     elif get_library(cfg)["auto_install"]:
         text = f"Loft {version} is ready: it installs itself tonight, or restart to update in Library settings"
     else:
@@ -395,8 +416,44 @@ def install(cfg: Config, by=None) -> str:
         else:
             activity.note(cfg, "loft.update_installed", f"restarted into Loft {version}",
                           user_id=by.id, user_name=by.username)
+    if install_kind() == "git":
+        _update_git(version, installed, restart=lambda: threading.Timer(0.5, _restart_in_place).start())
+        return version
     threading.Timer(0.5, _restart_into, (version, installed)).start()
     return version
+
+
+def _update_git(version: str, installed=lambda: None, restart=None) -> None:
+    """A source copy: pull the new code (only when it has no changes of its own), bring the Python
+    environment up to date, and restart as the same process. Raises ValueError, leaving Loft as it
+    was, when it can't."""
+    def git(*args: str) -> str:
+        out = subprocess.run(["git", "-C", str(SOURCE), *args], capture_output=True, text=True, timeout=120)
+        if out.returncode != 0:
+            raise ValueError(f"git {args[0]} failed: {(out.stderr or out.stdout).strip()[:300]}")
+        return out.stdout
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        raise ValueError("This copy has changes of its own, so it isn’t updated. Commit or undo them first.")
+    git("pull", "--ff-only")
+    uv = shutil.which("uv")
+    if uv:
+        env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_LINK_MODE": "copy"}
+        out = subprocess.run([uv, "sync", "--frozen", "--no-dev"], cwd=str(SOURCE), env=env,
+                             capture_output=True, text=True, timeout=600)
+        if out.returncode != 0:
+            log.warning("uv sync after pulling Loft %s failed: %s", version, (out.stderr or "").strip()[:300])
+    log.warning("Pulled Loft %s; restarting", version)
+    installed()
+    (restart or _restart_in_place)()
+
+
+def _restart_in_place() -> None:
+    """Run this server again from the start as the same process, so whatever watches it (systemd,
+    a terminal) keeps watching. The listening socket closes on exec."""
+    _flush_logs()
+    if os.access(sys.argv[0], os.X_OK):
+        os.execv(sys.argv[0], sys.argv)
+    os.execv(sys.executable, [sys.executable, "-m", "loft", *sys.argv[1:]])
 
 
 def _restart_into(version: str, installed=lambda: None) -> None:
@@ -533,7 +590,7 @@ def auto_install(cfg: Config, now: float | None = None) -> bool:
     from .libsettings import get_library
     now = time.time() if now is None else now
     library = get_library(cfg)
-    if not (library["check_updates"] and library["auto_install"]):
+    if not (library["check_updates"] and library["auto_install"]) or install_kind() == "git":
         return False
     if not status(cfg)["ready"] or quiet_for(now) < QUIET:
         return False

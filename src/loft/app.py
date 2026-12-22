@@ -477,7 +477,7 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     def install_update(me: User = Depends(admin_user)):
         try:
             return {"version": updates.install(cfg, by=me)}
-        except LookupError as e:
+        except (LookupError, ValueError) as e:
             raise HTTPException(409, str(e))
 
     # ---------- the library ----------

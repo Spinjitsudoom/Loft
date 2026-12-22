@@ -36,6 +36,8 @@ def offline(monkeypatch):
     monkeypatch.setattr(isbndb, "_get", refuse)
     monkeypatch.setattr(updates, "_get", refuse)
     monkeypatch.setattr(updates, "_download", refuse)
+    # The suite runs from a git checkout; only tests about updating a source copy say they are one.
+    monkeypatch.setattr(updates, "SOURCE", Path("/nonexistent/loft-source"))
 
 
 @pytest.fixture

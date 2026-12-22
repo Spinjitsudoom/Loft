@@ -6,6 +6,7 @@ import { ago } from "./admin.js";
 import { showWhatsNew } from "./whatsnew.js";
 
 function line(u) {
+  if (u.ready && u.how === "git") return `<strong>Loft ${esc(u.latest)} is out.</strong> Update pulls it into this copy with git (only when it has no changes of its own) and restarts.`;
   if (u.ready) return `<strong>Loft ${esc(u.latest)} is ready.</strong> Restarting takes a few seconds; anyone reading carries on where they were.`;
   if (u.downloading) return `Loft ${esc(u.latest)} is out and downloading…`;
   if (u.newer && !u.can_install) return `<strong>Loft ${esc(u.latest)} is out.</strong> Update it the way it was installed (for Docker: <code>docker compose pull && docker compose up -d</code>).`;
@@ -19,7 +20,7 @@ export function updatesPanelHTML(u, lib) {
     <h2>Loft version</h2>
     <p class="update-line"><span class="update-version">Loft ${esc(u.current)}</span> <span data-update-line>${line(u)}</span></p>
     <div class="update-actions">
-      ${u.ready ? `<button class="btn btn-primary" type="button" data-update-install>Restart to update</button>` : ""}
+      ${u.ready ? `<button class="btn btn-primary" type="button" data-update-install>${u.how === "git" ? "Update" : "Restart to update"}</button>` : ""}
       <button class="btn btn-small" type="button" data-update-check>Check now</button>
       <button class="btn btn-small" type="button" data-whatsnew>What’s new</button>
     </div>
@@ -27,8 +28,8 @@ export function updatesPanelHTML(u, lib) {
     <label class="switch"><input type="checkbox" data-lib="check_updates" ${lib.check_updates ? "checked" : ""}>
       <span>Check for new versions</span></label>
     <p class="field-hint indent">Every 6 hours Loft asks GitHub whether there’s a newer release (nothing about your library is sent).
-      ${u.can_install ? "A new version downloads by itself." : ""}</p>
-    ${u.can_install ? `<label class="switch"><input type="checkbox" data-lib="auto_install" ${lib.auto_install ? "checked" : ""}>
+      ${u.can_install && u.how !== "git" ? "A new version downloads by itself." : ""}</p>
+    ${u.can_install && u.how !== "git" ? `<label class="switch"><input type="checkbox" data-lib="auto_install" ${lib.auto_install ? "checked" : ""}>
       <span>Install updates by themselves</span></label>
     <p class="field-hint indent">At night, once nobody has read for 30 minutes.</p>` : ""}
   </section>`;
@@ -72,6 +73,6 @@ export function wireUpdates(root, redraw, u) {
         } catch { /* still restarting */ }
       }
       fail("Loft hasn’t come back yet. Check the window or service it runs in.");
-    } catch (err) { fail(err.message); e.target.disabled = false; e.target.textContent = "Restart to update"; }
+    } catch (err) { fail(err.message); e.target.disabled = false; e.target.textContent = u.how === "git" ? "Update" : "Restart to update"; }
   });
 }
