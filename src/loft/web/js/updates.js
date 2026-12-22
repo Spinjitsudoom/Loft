@@ -26,8 +26,11 @@ export function updatesPanelHTML(u, lib) {
     <p class="form-error" data-update-error role="alert" hidden></p>
     <label class="switch"><input type="checkbox" data-lib="check_updates" ${lib.check_updates ? "checked" : ""}>
       <span>Check for new versions</span></label>
-    <p class="field-hint indent">Once a day Loft asks GitHub whether there’s a newer release (nothing about your library is sent).
-      ${u.can_install ? "A new version downloads by itself, then waits for you to restart." : ""}</p>
+    <p class="field-hint indent">Every 6 hours Loft asks GitHub whether there’s a newer release (nothing about your library is sent).
+      ${u.can_install ? "A new version downloads by itself." : ""}</p>
+    ${u.can_install ? `<label class="switch"><input type="checkbox" data-lib="auto_install" ${lib.auto_install ? "checked" : ""}>
+      <span>Install updates by themselves</span></label>
+    <p class="field-hint indent">At night, once nobody has read for 30 minutes.</p>` : ""}
   </section>`;
 }
 

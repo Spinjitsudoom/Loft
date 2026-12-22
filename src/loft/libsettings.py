@@ -72,7 +72,8 @@ def get_library(cfg: Config) -> dict:
         "online_lookups": stored.get("online_lookups", True),
         "auto_lookup": stored.get("auto_lookup", True),  # new books missing details are looked up after scans
         "join_requests": stored.get("join_requests", False),  # people may ask to join from the sign-in page
-        "check_updates": stored.get("check_updates", True),  # ask GitHub once a day for a new version of Loft
+        "check_updates": stored.get("check_updates", True),  # ask GitHub every 6 hours for a new version of Loft
+        "auto_install": stored.get("auto_install", True),  # a downloaded update installs itself on a quiet night
         "backup_every": stored.get("backup_every", "day"),  # back up the library: "day", "week" or "off"
         "backup_dir": stored.get("backup_dir", ""),  # where backups go; "" for the data folder's backups
         "backup_keep": stored.get("backup_keep", 0),  # how many to keep: 0 for a week of days, then 8 weeks
@@ -252,7 +253,8 @@ def _clean(patch: dict, current: dict, data_dir: Path | None = None) -> dict:
                 raise ValueError("backup_keep must be 0 (a week of days, then weeks), 5, 10 or 30")
         elif key == "backup_dir":
             value = _backup_folder(value, clean.get("books_dirs", current["books_dirs"]), data_dir)
-        elif key in ("allow_txt", "online_lookups", "auto_lookup", "join_requests", "check_updates"):
+        elif key in ("allow_txt", "online_lookups", "auto_lookup", "join_requests", "check_updates",
+                     "auto_install"):
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be on or off")
         else:

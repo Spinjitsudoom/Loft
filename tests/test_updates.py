@@ -6,6 +6,7 @@ import json
 import os
 import stat
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def admin_notes(cfg):
 
 
 def test_versions():
-    assert updates.parse("v0.1.2") == (0, 1, 2) and updates.parse("0.10.0") == (0, 10, 0)
+    assert updates.parse("v0.1.2")[:3] == (0, 1, 2) and updates.parse("0.10.0")[:3] == (0, 10, 0)
     assert updates.parse("0.2.0-beta") is None and updates.parse("") is None
     assert updates.newer("0.1.10", "0.1.9") and not updates.newer("0.1.1", "0.1.1")
     assert not updates.newer("nonsense", "0.1.1")
@@ -93,7 +94,7 @@ def test_a_newer_release_is_downloaded_and_admins_are_told(cfg, release):
     assert (stage / "loft-server").read_text().strip().endswith("0.1.2")
     assert os.stat(stage / "loft-server").st_mode & stat.S_IXUSR
     assert (release["home"] / "loft-server").read_text() == "old"   # nothing changes until asked
-    assert admin_notes(cfg) == ["Loft 0.1.2 is ready to install: restart to update in Library settings"]
+    assert admin_notes(cfg) == ["Loft 0.1.2 is ready: it installs itself tonight, or restart to update in Library settings"]
     updates.check(cfg)
     assert len(admin_notes(cfg)) == 1   # told once
 
@@ -343,7 +344,7 @@ def test_check_now_without_downloading_waits_to_tell(cfg, release):
     assert updates.check(cfg, download=False)["newer"]
     assert admin_notes(cfg) == []
     updates.check(cfg)
-    assert admin_notes(cfg) == ["Loft 0.1.2 is ready to install: restart to update in Library settings"]
+    assert admin_notes(cfg) == ["Loft 0.1.2 is ready: it installs itself tonight, or restart to update in Library settings"]
 
 
 def test_every_part_has_the_same_version():
@@ -406,3 +407,124 @@ def test_requests_reach_the_quiet_clock(client):
     assert updates.quiet_for() > 1000
     client.get("/api/library")
     assert updates.quiet_for() < 60
+
+
+# ---------- installing by itself, on a quiet night ----------
+
+def at(hour: int) -> float:
+    return time.mktime((2026, 12, 22, hour, 0, 0, 0, 0, -1))
+
+
+@pytest.fixture
+def installs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(updates, "install", lambda cfg, by=None: calls.append(by) or "0.1.2")
+    return calls
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    def set_(seconds):
+        monkeypatch.setattr(updates, "quiet_for", lambda now=None: seconds)
+    return set_
+
+
+def ready_tonight(cfg):
+    updates.check(cfg)
+    updates._save(cfg, ready_at=at(0))   # so the real date the tests run on can't matter
+
+
+def test_test_builds_come_before_their_release():
+    assert updates.newer("0.2.1", "0.2.1-test2") and updates.newer("0.2.1-test2", "0.2.1-test1")
+    assert updates.newer("0.2.1-test1", "0.2.0") and not updates.newer("0.2.1-test1", "0.2.1")
+    assert updates.parse("0.2.1rc1") < updates.parse("0.2.1")
+
+
+def test_six_hours_between_checks():
+    assert updates.EVERY == 6 * 3600
+
+
+def test_it_installs_on_a_quiet_night(cfg, release, installs, quiet):
+    ready_tonight(cfg)
+    quiet(31 * 60)
+    assert updates.auto_install(cfg, now=at(3)) is True
+    assert installs == [None]
+
+
+def test_not_during_the_day_or_while_someone_reads(cfg, release, installs, quiet):
+    ready_tonight(cfg)
+    quiet(31 * 60)
+    assert updates.auto_install(cfg, now=at(14)) is False
+    quiet(10 * 60)
+    assert updates.auto_install(cfg, now=at(3)) is False
+    assert installs == []
+
+
+def test_after_three_days_any_quiet_moment_will_do(cfg, release, installs, quiet):
+    updates.check(cfg)
+    updates._save(cfg, ready_at=at(14) - 3 * 86400 - 1)
+    quiet(31 * 60)
+    assert updates.auto_install(cfg, now=at(14)) is True
+
+
+def test_a_failed_unattended_install_waits_20_hours(cfg, release, installs, quiet):
+    ready_tonight(cfg)
+    quiet(31 * 60)
+    assert updates.auto_install(cfg, now=at(3)) is True
+    assert updates.auto_install(cfg, now=at(4)) is False                  # still on the old version
+    assert updates.auto_install(cfg, now=at(3) + 20 * 3600 + 1) is False  # 23:00: not night
+    assert updates.auto_install(cfg, now=at(3) + 24 * 3600) is True
+    assert installs == [None, None]
+
+
+def test_nothing_installs_when_checking_is_off(cfg, release, installs, quiet):
+    ready_tonight(cfg)
+    quiet(31 * 60)
+    libsettings.update_library(cfg, {"check_updates": False})
+    assert updates.auto_install(cfg, now=at(3)) is False
+
+
+def test_nothing_installs_when_the_switch_is_off(cfg, release, installs, quiet):
+    ready_tonight(cfg)
+    quiet(31 * 60)
+    libsettings.update_library(cfg, {"auto_install": False})
+    assert updates.auto_install(cfg, now=at(3)) is False
+
+
+def test_nothing_to_install_means_nothing_happens(cfg, release, installs, quiet):
+    quiet(31 * 60)
+    assert updates.auto_install(cfg, now=at(3)) is False
+
+
+def test_the_auto_install_switch(cfg):
+    assert libsettings.get_library(cfg)["auto_install"] is True
+    assert libsettings.update_library(cfg, {"auto_install": False})["auto_install"] is False
+    with pytest.raises(ValueError):
+        libsettings.update_library(cfg, {"auto_install": "yes"})
+
+
+def test_with_the_switch_off_admins_are_asked_to_restart(cfg, release):
+    auth.create_user(cfg, "ann", "correct horse battery", admin=True)
+    libsettings.update_library(cfg, {"auto_install": False})
+    updates.check(cfg)
+    assert admin_notes(cfg) == ["Loft 0.1.2 is ready to install: restart to update in Library settings"]
+
+
+def test_an_unattended_install_is_logged_as_by_itself(cfg, release, monkeypatch):
+    updates.check(cfg)
+    done = []
+    monkeypatch.setattr(updates, "_restart_into", lambda version, installed: (installed(), done.append(version)))
+    monkeypatch.setattr(updates.threading, "Timer", lambda delay, fn, args: type("T", (), {"start": lambda self: fn(*args)})())
+    updates.install(cfg)
+    assert done == ["0.1.2"]
+    with session(cfg.db_path) as con:
+        texts = [r["text"] for r in con.execute("SELECT text FROM activity WHERE kind = 'loft.update_installed'")]
+    assert texts == ["installed Loft 0.1.2 by itself"]
+
+
+def test_leftovers_of_a_test_build_update_are_cleared(cfg, windows_setup_install):
+    home = windows_setup_install["home"]
+    done = home.parent / f".{home.name}.update-0.0.9-test1"
+    done.mkdir()
+    updates.tidy(cfg)
+    assert not done.exists()

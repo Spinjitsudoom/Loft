@@ -43,7 +43,7 @@ REPO = "Spinjitsudoom/Loft"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD_HOSTS = ("https://github.com/", "https://objects.githubusercontent.com/")
 KEY = "updates"                 # what's known about the newest release, in the meta table
-EVERY = 24 * 3600               # how often to ask
+EVERY = 6 * 3600                # how often to ask
 TIMEOUT = 30
 MAX_JSON = 2_000_000
 MAX_ARCHIVE = 400_000_000
@@ -52,7 +52,10 @@ TRAY = "Loft Server.exe"        # on Windows, what runs the server hidden (packa
 UPDATING = 75                   # the exit code that tells the tray the server stopped to be updated
 BREAKAWAY = 0x01000000         # CREATE_BREAKAWAY_FROM_JOB: the setup outlives whatever started Loft
 DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-VERSION = re.compile(r"^v?(\d{1,4})\.(\d{1,4})\.(\d{1,6})$")
+VERSION = re.compile(r"^v?(\d{1,4})\.(\d{1,4})\.(\d{1,6})(?:[-.]?(?:test|rc|dev)(\d{1,4}))?$")  # 0.2.1-test1 < 0.2.1
+NIGHT = range(2, 6)             # hours (server clock) an update may install itself in
+PATIENCE = 3 * 86400            # after this long without a quiet night, any quiet half hour
+RETRY = 20 * 3600               # after an unattended install that didn't take, wait this long
 
 _lock = threading.Lock()        # one check or download at a time
 
@@ -70,9 +73,12 @@ def current_version() -> str:
         return "0.0.0"
 
 
-def parse(text: str) -> tuple[int, int, int] | None:
+def parse(text: str) -> tuple | None:
+    """(major, minor, patch, rank): a test build ("0.2.1-test1") comes before its release."""
     m = VERSION.match(str(text or "").strip())
-    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+    if not m:
+        return None
+    return (int(m[1]), int(m[2]), int(m[3]), (0, int(m[4])) if m[4] else (1, 0))
 
 
 def newer(candidate: str, than: str) -> bool:
@@ -244,7 +250,7 @@ def check(cfg: Config, download: bool = True) -> dict:
             _save(cfg, downloading=True)
             try:
                 _fetch(version, state["assets"])
-                _save(cfg, ready=version, downloading=False)
+                _save(cfg, ready=version, ready_at=time.time(), downloading=False)
                 activity.note(cfg, "loft.update_ready", f"downloaded Loft {version}")
             except Exception as e:
                 log.warning("Downloading Loft %s failed: %s", version, e)
@@ -360,8 +366,13 @@ def _tell_admins(cfg: Config, version: str) -> None:
     kind = "ready" if ready else "out"
     if said.get(version) in (kind, "ready"):
         return
-    text = (f"Loft {version} is ready to install: restart to update in Library settings" if ready
-            else f"Loft {version} is out")
+    from .libsettings import get_library
+    if not ready:
+        text = f"Loft {version} is out"
+    elif get_library(cfg)["auto_install"]:
+        text = f"Loft {version} is ready: it installs itself tonight, or restart to update in Library settings"
+    else:
+        text = f"Loft {version} is ready to install: restart to update in Library settings"
     with session(cfg.db_path) as con:
         notify(con, admins(con), "update", text, "#/admin")
     _save(cfg, told={**said, version: kind})
@@ -379,8 +390,11 @@ def install(cfg: Config, by=None) -> str:
     version = now["latest"]
 
     def installed() -> None:
-        activity.note(cfg, "loft.update_installed", f"restarted into Loft {version}",
-                      user_id=by.id if by else None, user_name=by.username if by else "")
+        if by is None:
+            activity.note(cfg, "loft.update_installed", f"installed Loft {version} by itself")
+        else:
+            activity.note(cfg, "loft.update_installed", f"restarted into Loft {version}",
+                          user_id=by.id, user_name=by.username)
     threading.Timer(0.5, _restart_into, (version, installed)).start()
     return version
 
@@ -504,16 +518,45 @@ def tidy(cfg: Config) -> None:
         return
     current = parse(current_version())
     for left in home.parent.glob(f".{home.name}.update-*"):
-        version = parse(left.name.rsplit("-", 1)[-1])
+        version = parse(left.name.split(".update-", 1)[-1])
         if version and current and version <= current:
             shutil.rmtree(left, ignore_errors=True)
     (home.parent / f".{home.name}.update.cmd").unlink(missing_ok=True)
 
 
-# ---------- the daily check ----------
+# ---------- installing by itself ----------
+
+def auto_install(cfg: Config, now: float | None = None) -> bool:
+    """Install a downloaded update now, if this is a good moment: the admin allows it, nobody has
+    used Loft for half an hour, and it's night (or the update has waited three days for one).
+    Returns whether it started installing."""
+    from .libsettings import get_library
+    now = time.time() if now is None else now
+    library = get_library(cfg)
+    if not (library["check_updates"] and library["auto_install"]):
+        return False
+    if not status(cfg)["ready"] or quiet_for(now) < QUIET:
+        return False
+    state = _load(cfg)
+    if now - (state.get("auto_tried_at") or 0) < RETRY:
+        return False
+    night = time.localtime(now).tm_hour in NIGHT
+    if not night and now - (state.get("ready_at") or now) < PATIENCE:
+        return False
+    _save(cfg, auto_tried_at=now)
+    try:
+        version = install(cfg)
+    except LookupError:
+        return False
+    log.warning("Nobody is reading, so Loft is installing %s by itself", version)
+    return True
+
+
+# ---------- the check, every few hours ----------
 
 class UpdateChecker:
-    """Checks a minute after starting, then once a day, while the admin allows it."""
+    """Checks a minute after starting, then every 6 hours, while the admin allows it; each hour it
+    also sees whether a downloaded update can install itself."""
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
@@ -541,6 +584,7 @@ class UpdateChecker:
                 due = time.time() - (_load(self.cfg).get("checked_at") or 0) > EVERY
                 if get_library(self.cfg)["check_updates"] and due:
                     check(self.cfg)
+                auto_install(self.cfg)
             except Exception:
                 log.exception("Update check failed")
             self._wake.wait(timeout=3600)
