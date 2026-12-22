@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.2rc2 (2026-12-22, test build)
+## 0.2.2rc3 (2026-12-22, test build)
 
 - Audiobooks from LibriVox: a Listen page (for everyone, while online lookups are on) searches
   LibriVox's recordings on archive.org; Play keeps the recording in Loft as an audiobook and plays
