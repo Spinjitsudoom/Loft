@@ -205,7 +205,7 @@ def test_librivox_routes_off_with_lookups(client):
 
 def test_librivox_routes(client, cfg, monkeypatch):
     from loft import librivox
-    monkeypatch.setattr(librivox, "search", lambda cfg_, q, page=1: {"results": [], "page": page, "more": False, "q": q})
+    monkeypatch.setattr(librivox, "search", lambda cfg_, q, page=1, lang="": {"results": [], "page": page, "more": False, "q": q})
     monkeypatch.setattr(librivox, "keep", lambda cfg_, item: add_audiobook(cfg_, item=item))
     assert client.get("/api/librivox/search", params={"q": "garden", "page": 2}).json() == \
         {"results": [], "page": 2, "more": False, "q": "garden"}
@@ -224,3 +224,18 @@ def test_merge_refuses_audiobooks(client, cfg, add):
     ebook = add("An Ebook")
     assert client.post(f"/api/books/{ebook}/merge", json={"other": audio}).status_code == 400
     assert client.post(f"/api/books/{audio}/merge", json={"other": ebook}).status_code == 400
+
+
+def test_your_audiobooks(client, cfg, add):
+    started = add_audiobook(cfg, title="Started", tracks=2, seconds=100, item="a")
+    finished = add_audiobook(cfg, title="Done", tracks=1, seconds=100, item="b")
+    add_audiobook(cfg, title="Someone else's", item="c")
+    add("An Ebook")
+    client.put(f"/api/books/{finished}/listening", json={"track": 0, "seconds": 100, "at": time.time() - 60})
+    client.put(f"/api/books/{started}/listening", json={"track": 1, "seconds": 40})
+    mine = client.get("/api/listening").json()
+    assert [b["id"] for b in mine] == [started, finished]
+    assert mine[0]["audio"] is True and mine[0]["seconds"] == 200.0
+    assert mine[0]["place"] == {"track": 1, "seconds": 40.0, "speed": 1.0, "finished": False}
+    assert mine[0]["status"] == "reading" and mine[1]["status"] == "finished"
+    assert mine[0]["position"] == pytest.approx(140 / 200) and mine[1]["position"] == 1.0

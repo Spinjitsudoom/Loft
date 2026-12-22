@@ -21,6 +21,8 @@ import { renderStacks } from "./stacks.js";
 import { renderFill } from "./fill.js";
 import { renderFilled } from "./filled.js";
 import { maybeShowWhatsNew } from "./whatsnew.js";
+import { renderListen } from "./listen.js";
+import { startPlayer, stopPlayer } from "./player.js";
 
 const app = document.getElementById("app");
 export const state = { me: null, libraryName: "", version: "" };
@@ -42,6 +44,7 @@ function topbar(query = "") {
       <input type="search" name="q" value="${esc(query)}" placeholder="Search books" aria-label="Search the library" autocomplete="off">
     </form>
     <nav class="top-actions">
+      ${state.me && state.me.listen ? `<a class="icon-btn listen-link" href="#/listen" title="Listen: audiobooks from LibriVox" aria-label="Listen to audiobooks">${icon("headphones")}</a>` : ""}
       <a class="icon-btn" href="#/stacks" title="The stacks: browse the library" aria-label="Browse the library">${icon("shelf")}</a>
       <a class="icon-btn bell" href="#/notifications" data-bell title="Notifications" aria-label="Notifications">${icon("bell")}<span class="bell-count" hidden></span></a>
       <a class="icon-btn" href="#/settings" title="Your settings" aria-label="Your settings">${icon("person")}</a>
@@ -67,7 +70,10 @@ async function route() {
   const [page, arg] = parts;
   if (cleanup) { cleanup(); cleanup = null; }
 
+  // While reading, the player's bar steps aside (the audio plays on; the lock screen still controls it).
+  document.body.classList.toggle("in-reader", page === "read");
   if (page === "login" || page === "setup") {
+    stopPlayer();
     return renderLogin(app, page === "setup");
   }
   if (!state.me) {
@@ -83,6 +89,7 @@ async function route() {
       applyLook(await loadPrefs(true));
       offline.setUser(state.me.id);
       offline.flush().then(() => offline.resume());
+      startPlayer();
     } catch (e) {
       // The server can't be reached: whoever was signed in here last can still read what they downloaded.
       let kept = null;
@@ -147,6 +154,7 @@ async function route() {
     else if (page === "settings") await renderSettings(main);
     else if (page === "card") await renderCard(main);
     else if (page === "activity" && state.me.admin) await renderActivity(main, params);
+    else if (page === "listen" && state.me.listen) await renderListen(main, params);
     else main.innerHTML = `<div class="empty"><p>There’s nothing here.</p><a class="btn" href="#/">Back to the library</a></div>`;
   } catch (e) {
     if (e.status === 401) return;
@@ -162,6 +170,13 @@ async function route() {
 function wireTopbar() {
   const form = app.querySelector("[data-search]");
   if (!form) return;  // offline: the top bar has no search or sign-out
+  // On a phone the search box is folded into its icon: a tap opens it across the top bar.
+  form.addEventListener("click", () => {
+    if (form.q.offsetParent !== null) return;
+    form.classList.add("open");
+    form.q.focus();
+  });
+  form.q.addEventListener("blur", () => { if (!form.q.value.trim()) form.classList.remove("open"); });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const q = form.q.value.trim();
@@ -169,6 +184,7 @@ function wireTopbar() {
   });
   app.querySelector("[data-signout]").addEventListener("click", async () => {
     await api("/logout", { method: "POST" }).catch(() => {});
+    stopPlayer();
     state.me = null;
     location.hash = "#/login";
   });

@@ -31,7 +31,7 @@ def item(files=None, **meta):
                          "collection": ["librivoxaudio", "audio_bookspoetry"],
                          "description": "<p>A Librivox recording.</p>", **meta},
             "files": files if files is not None else [
-                {"name": "garden_02_64kb.mp3", "format": "64Kbps MP3", "title": "02 - The Cry", "length": "61.5"},
+                {"name": "garden_02_64kb.mp3", "format": "64Kbps MP3", "title": "02 - \\'The Cry\\'", "length": "61.5"},
                 {"name": "garden_01_64kb.mp3", "format": "64Kbps MP3", "title": "01 - No One Left", "length": "13:28"},
                 {"name": "garden_03 x_64kb.mp3", "format": "64Kbps MP3", "length": "1:02:03"},
                 {"name": "garden_01_128kb.mp3", "format": "128Kbps MP3", "title": "01", "length": "13:28"},
@@ -114,7 +114,7 @@ def test_item_tracks_in_order_with_lengths(cfg, net):
     bid = librivox.keep(cfg, "secret_garden_librivox")
     with session(cfg.db_path) as con:
         tracks = con.execute("SELECT * FROM audio_tracks WHERE book_id = ? ORDER BY number", (bid,)).fetchall()
-    assert [t["title"] for t in tracks] == ["No One Left", "The Cry", "garden_03 x_64kb"]
+    assert [t["title"] for t in tracks] == ["No One Left", "'The Cry'", "garden_03 x_64kb"]
     assert [t["seconds"] for t in tracks] == [808.0, 61.5, 3723.0]
     assert unquote(tracks[2]["url"]) == "https://archive.org/download/secret_garden_librivox/garden_03 x_64kb.mp3"
     assert " " not in tracks[2]["url"]
@@ -219,3 +219,12 @@ def test_slow_archive_gives_a_message(cfg, net):
     answers["https://archive.org/metadata/secret_garden_librivox"] = b"not json"
     with pytest.raises(LookupFailed):
         librivox.keep(cfg, "secret_garden_librivox")
+
+
+def test_search_by_language_and_total(cfg, net):
+    _, asked = net
+    found = librivox.search(cfg, "garden", lang="German")
+    assert "language:(ger OR deu OR German)" in parse_qs(urlparse(asked[0]).query)["q"][0]
+    assert found["total"] == 21
+    with pytest.raises(ValueError):
+        librivox.search(cfg, "garden", lang="Klingon")

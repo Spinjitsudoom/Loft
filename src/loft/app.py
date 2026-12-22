@@ -1117,8 +1117,12 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             raise HTTPException(400, str(e))
 
     @app.get("/api/librivox/search")
-    def librivox_search(q: str = "", page: int = 1, _: User = Depends(current_user)):
-        return _librivox(librivox.search, q[:200], max(1, min(page, 500)))
+    def librivox_search(q: str = "", page: int = 1, lang: str = "", _: User = Depends(current_user)):
+        return _librivox(librivox.search, q[:200], max(1, min(page, 500)), lang[:40])
+
+    @app.get("/api/listening")
+    def your_audiobooks(user: User = Depends(current_user)):
+        return library.my_audiobooks(cfg, user)
 
     @app.post("/api/librivox/{item}")
     def librivox_keep(item: str, _: User = Depends(current_user)):

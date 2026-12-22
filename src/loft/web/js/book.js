@@ -12,6 +12,71 @@ import { searchTitle } from "./titles.js";
 import { trailFor, trailHTML, wireTrail } from "./trail.js";
 import { averageText } from "./pagejump.js";
 import { starsHTML, wireStars } from "./stars.js";
+import { clock, leftText, lengthText } from "./audio.js";
+import { play, playerState } from "./player.js";
+
+// ---------- an audiobook's page (from LibriVox) ----------
+
+function readersText(audio) {
+  const names = [...new Set(audio.tracks.flatMap((t) => t.readers))];
+  if (!names.length) return "";
+  if (names.length <= 3) return `Read by ${names.join(names.length === 2 ? " and " : ", ")}`;
+  return `Read by ${names.length} volunteers`;
+}
+
+function listenLabel(place) {
+  if (!place) return "Listen";
+  if (place.finished) return "Listen again";
+  return `Resume chapter ${place.track + 1}`;
+}
+
+function chapterListHTML(audio, current) {
+  // Readers under each chapter only when there's more than one of them; one reads them all otherwise.
+  const several = new Set(audio.tracks.flatMap((t) => t.readers)).size > 1;
+  return audio.tracks.map((t) => `<li class="ch${current !== null && t.number < current ? " done" : ""}${t.number === current ? " now" : ""}">
+    <button type="button" class="ch-btn" data-listen-ch="${t.number}">
+      <span class="ch-mark">${t.number === current ? icon("headphones") : current !== null && t.number < current ? icon("tick") : `<span class="ch-n">${t.number + 1}</span>`}</span>
+      <span class="ch-title">${esc(t.title)}${several && t.readers.length ? `<span class="ch-reader muted">${esc(t.readers.join(", "))}</span>` : ""}</span>
+      <span class="ch-time">${clock(t.seconds)}</span></button></li>`).join("");
+}
+
+function currentTrack(b) {
+  const now = playerState();
+  if (now && now.bookId === b.id) return now.track;
+  return b.audio.place && !b.audio.place.finished ? b.audio.place.track : null;
+}
+
+function wireListening(main, b) {
+  const button = main.querySelector("[data-listen]");
+  const list = main.querySelector("[data-chapters]");
+  const error = main.querySelector("[data-book-error]");
+  const start = async (at) => {
+    try { await play(b.id, at); error.hidden = true; } catch (e) { error.textContent = e.message; error.hidden = false; }
+  };
+  button.addEventListener("click", () => start(b.audio.place && b.audio.place.finished ? { track: 0, seconds: 0 } : {}));
+  list.addEventListener("click", (e) => {
+    const ch = e.target.closest("[data-listen-ch]");
+    if (ch) start({ track: Number(ch.dataset.listenCh), seconds: 0 });
+  });
+  const redraw = (e) => {
+    if (!document.body.contains(list)) {
+      window.removeEventListener("loft:listening", redraw);
+      window.removeEventListener("loft:listened", saved);
+      return;
+    }
+    if (e.detail.bookId !== b.id) return;
+    list.innerHTML = chapterListHTML(b.audio, currentTrack(b));
+  };
+  // The first listen checks the book out and makes it Reading: show that.
+  let refreshed = false;
+  const saved = (e) => {
+    if (!document.body.contains(list) || e.detail.bookId !== b.id || refreshed) return;
+    refreshed = true;
+    main.dispatchEvent(new CustomEvent("loft:shelves"));
+  };
+  window.addEventListener("loft:listening", redraw);
+  window.addEventListener("loft:listened", saved);
+}
 
 function size(bytes) {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
@@ -68,10 +133,17 @@ export async function renderBook(main, id, params = new URLSearchParams()) {
   const editing = state.me.admin && params.get("edit");
   if (editing) return renderEditor(main, b, params.get("edit") === "cover");
 
-  const authors = b.authors.map((a) => link("author", a)).join(" and ");
+  // An audiobook's author leads to their other recordings on LibriVox; a book's, to their books here.
+  const authors = b.authors.map((a) => b.audio ? `<a href="#/listen?q=${encodeURIComponent(a)}">${esc(a)}</a>` : link("author", a)).join(" and ");
   const paragraphs = (b.description || "").split(/\n{2,}/).filter(Boolean)
     .map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
-  const facts = [
+  const audio = b.audio || null;
+  const facts = audio ? [
+    ["Length", esc(lengthText(audio.seconds))],
+    audio.place && !audio.place.finished && ["Left", esc(leftText(audio, audio.place).replace(/ left$/, ""))],
+    ["Chapters", String(audio.tracks.length)],
+    b.language && ["Language", esc(b.language)],
+  ].filter(Boolean) : [
     b.publisher && ["Publisher", esc(b.publisher)],
     b.published && ["Published", esc(publishedText(b.published))],
     b.language && ["Language", esc(b.language)],
@@ -79,13 +151,16 @@ export async function renderBook(main, id, params = new URLSearchParams()) {
   const trail = trailHTML(await trailFor(b), b.id);
 
   main.innerHTML = `${trail}<article class="book-page${trail ? " has-trail" : ""}" style="--glow: ${esc(b.color || "#3a2a1e")}">
-    <div class="book-page-cover">${coverHTML(b, 480, "book-thick")}</div>
+    <div class="book-page-cover">${audio ? coverHTML(b, 480, "rec-large", false) : coverHTML(b, 480, "book-thick")}</div>
     <div class="book-page-text">
+      ${audio ? `<p class="audio-kicker">${icon("headphones")}Audiobook from LibriVox</p>` : ""}
       <h1 class="book-page-title">${esc(b.title)}</h1>
       ${authors ? `<p class="book-page-author">${authors}</p>` : ""}
+      ${audio && readersText(audio) ? `<p class="book-page-reader">${esc(readersText(audio))}</p>` : ""}
       ${b.series ? `<p class="book-page-series">${link("series", b.series, seriesLine(b))}</p>` : ""}
       ${b.rating ? `<div class="book-rating" data-rating>${ratingHTML(b.rating)}</div>` : ""}
       <div class="files">
+        ${audio ? `<button class="btn btn-primary" type="button" data-listen>${icon("play")}${esc(listenLabel(audio.place))}</button>` : ""}
         ${canRead(b) ? `<a class="btn btn-primary" href="#/read/${b.id}${b.progress && b.progress.finished ? "?page=0" : ""}">${readLabel(b.progress)}</a>` : ""}
         ${canRead(b) ? `<span class="download-slot" data-download></span>` : ""}
         ${b.files.map((f) => `<a class="btn ${!canRead(b) && f === b.files[0] ? "btn-primary" : ""}" href="/api/files/${f.id}" download
@@ -100,6 +175,9 @@ export async function renderBook(main, id, params = new URLSearchParams()) {
       ${paragraphs ? `<div class="description">${paragraphs}</div>` : ""}
       ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
       ${b.tags.length ? `<ul class="tags">${b.tags.map((t) => `<li>${link("tag", t)}</li>`).join("")}</ul>` : ""}
+      ${audio ? `<section class="chapters" aria-labelledby="chapters-head"><h2 id="chapters-head">Chapters</h2>
+        <ol class="ch-list" data-chapters>${chapterListHTML(audio, currentTrack(b))}</ol>
+        <p class="lv-credit muted">Recorded by <a href="https://librivox.org" target="_blank" rel="noopener">LibriVox</a> volunteers, played from archive.org.</p></section>` : ""}
     </div>
   </article>
   <section class="book-talk" id="discussion" aria-labelledby="talk-head">
@@ -112,6 +190,7 @@ export async function renderBook(main, id, params = new URLSearchParams()) {
   wireStatusMenu(main, b);
   wireShelfMenu(main, b);
   wireRatingAndLoan(main, b);
+  if (audio) wireListening(main, b);
   const slot = main.querySelector("[data-download]");
   if (slot) wireDownload(slot, b);
   wireDiscussion(main.querySelector("[data-talk]"), b.id);

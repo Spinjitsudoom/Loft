@@ -2,6 +2,8 @@
 import { api, authorLine, esc, icon, seriesLine } from "./api.js";
 import { coverHTML } from "./cover.js";
 import { state } from "./main.js";
+import { lengthText } from "./audio.js";
+import { play } from "./player.js";
 
 export const canRead = (book) => (book.files || []).some((f) => f.readable);
 
@@ -10,7 +12,7 @@ function progressBar(p) {
 }
 
 export function shelfItem(book) {
-  const href = book.progress ? `#/read/${book.id}` : `#/book/${book.id}`;
+  const href = book.progress && !book.audio ? `#/read/${book.id}` : `#/book/${book.id}`;
   return `<li class="shelf-item">
     <a href="${href}" class="shelf-link">
       ${coverHTML(book, 240)}
@@ -59,7 +61,8 @@ function heroHTML(home, detail) {
   const p = home.hero_progress;
   const description = (detail && detail.description) || "";
   const readable = detail ? canRead(detail) : false;
-  const label = home.hero_kind === "continue" ? "Continue reading" : "Newly shelved";
+  const audio = detail && detail.audio;
+  const label = home.hero_kind !== "continue" ? "Newly shelved" : audio ? "Continue listening" : "Continue reading";
   return `<section class="hero" style="--glow: ${esc(book.color || "#3a2a1e")}">
     <a class="hero-cover" href="#/book/${book.id}" aria-label="${esc(book.title)}">${coverHTML(book, 480, "book-thick")}</a>
     <div class="hero-text">
@@ -68,11 +71,12 @@ function heroHTML(home, detail) {
       <p class="hero-author">${esc(authorLine(book.authors))}</p>
       ${book.series ? `<p class="hero-series">${esc(seriesLine(book))}</p>` : ""}
       ${p ? `<div class="hero-progress"><span class="bar"><i style="width:${(p.position * 100).toFixed(1)}%"></i></span>
-        <span>Page ${p.page + 1} of ${p.pages}</span></div>`
+        <span>${audio ? `Chapter ${p.page + 1} of ${p.pages}, ${esc(lengthText(audio.seconds * (1 - p.position)))} left` : `Page ${p.page + 1} of ${p.pages}`}</span></div>`
         : description ? `<p class="hero-blurb">${esc(description.split("\n\n")[0])}</p>` : ""}
       <div class="hero-actions">
         ${readable ? `<a class="btn btn-primary" href="#/read/${book.id}${p ? "" : "?page=0"}">${p ? "Continue" : "Read"}</a>` : ""}
-        <a class="btn ${readable ? "" : "btn-primary"}" href="#/book/${book.id}">About this book</a>
+        ${audio ? `<button class="btn btn-primary" type="button" data-hero-listen>${icon("play")}${p ? "Resume" : "Listen"}</button>` : ""}
+        <a class="btn ${readable || audio ? "" : "btn-primary"}" href="#/book/${book.id}">${audio ? "About this audiobook" : "About this book"}</a>
       </div>
     </div>
   </section>`;
@@ -96,4 +100,5 @@ export async function renderHome(main) {
   main.innerHTML = heroHTML(home, detail) + rows.map(shelfHTML).join("")
     + `<p class="home-more"><a class="btn" href="#/stacks">${icon("shelf")}Browse the whole library</a></p>`;
   wireShelves(main);
+  main.querySelector("[data-hero-listen]")?.addEventListener("click", () => play(home.hero.id).catch(() => {}));
 }

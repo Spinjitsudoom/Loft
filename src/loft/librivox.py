@@ -50,8 +50,11 @@ LANGUAGES = {"eng": "English", "fre": "French", "fra": "French", "ger": "German"
              "hun": "Hungarian", "cze": "Czech", "ces": "Czech", "tur": "Turkish", "ara": "Arabic", "eo": "Esperanto",
              "epo": "Esperanto"}
 FAILED = "LibriVox didn’t answer; try again in a moment"
+# The languages the Listen page offers to narrow a search to, with how archive.org may name them.
+SEARCH_LANGUAGES = {"English": ("eng",), "German": ("ger", "deu"), "Spanish": ("spa",), "French": ("fre", "fra"),
+                    "Dutch": ("dut", "nld"), "Italian": ("ita",), "Portuguese": ("por",), "Latin": ("lat",)}
 
-_cache: dict[tuple[str, int], tuple[float, dict]] = {}
+_cache: dict[tuple[str, int, str], tuple[float, dict]] = {}
 _cache_lock = threading.Lock()
 
 
@@ -112,13 +115,16 @@ def _kept(con, item: str) -> int | None:
     return row[0] if row else None
 
 
-def search(cfg: Config, q: str, page: int = 1) -> dict:
+def search(cfg: Config, q: str, page: int = 1, lang: str = "") -> dict:
     """LibriVox recordings with these words in the title or author, the most listened first (with no
-    words: the most listened of all). {"results", "page", "more"}; results say which are kept already."""
+    words: the most listened of all), in one language if asked. {"results", "page", "more", "total"};
+    results say which are kept already."""
     _allowed(cfg)
+    if lang and lang not in SEARCH_LANGUAGES:
+        raise ValueError(f"LibriVox can be searched in: {', '.join(SEARCH_LANGUAGES)}")
     words = WORD.findall(q or "")[:MAX_WORDS]
     page = max(1, min(int(page), 500))
-    key = (" ".join(w.casefold() for w in words), page)
+    key = (" ".join(w.casefold() for w in words), page, lang)
     with _cache_lock:
         hit = _cache.get(key)
     if hit and time.time() - hit[0] < CACHE_FOR:
@@ -128,6 +134,8 @@ def search(cfg: Config, q: str, page: int = 1) -> dict:
         if words:
             both = " AND ".join(words)
             query += f" AND (title:({both}) OR creator:({both}))"
+        if lang:
+            query += f" AND language:({' OR '.join((*SEARCH_LANGUAGES[lang], lang))})"
         url = SEARCH + "?" + urlencode([("q", query), *[("fl[]", f) for f in ("identifier", "title", "creator",
                                         "runtime", "language")], ("sort[]", "downloads desc"), ("rows", PAGE),
                                         ("page", page), ("output", "json")])
@@ -142,7 +150,7 @@ def search(cfg: Config, q: str, page: int = 1) -> dict:
             results.append({"item": item, "title": _one(doc.get("title")) or item, "authors": _many(doc.get("creator")),
                             "seconds": _seconds(doc.get("runtime")), "language": _language(doc.get("language"))})
         total = answer.get("numFound") if isinstance(answer.get("numFound"), int) else 0
-        found = {"results": results, "page": page, "more": page * PAGE < total}
+        found = {"results": results, "page": page, "more": page * PAGE < total, "total": total}
         with _cache_lock:
             _cache[key] = (time.time(), found)
     with session(cfg.db_path) as con:
@@ -164,7 +172,8 @@ def _fetch_item(cfg: Config, item: str) -> dict:
 
     tracks = []
     for f in sorted((f for f in files if f.get("format") == MP3), key=order):
-        title = NUMBERED.sub("", _one(f.get("title"))) or f["name"].rsplit(".", 1)[0]
+        # archive.org keeps some titles with their quotes escaped (\'Might I have a Bit of Earth?\')
+        title = NUMBERED.sub("", _one(f.get("title")).replace("\\'", "'").replace('\\"', '"')) or f["name"].rsplit(".", 1)[0]
         tracks.append({"title": title[:300], "seconds": _seconds(f.get("length")) or 0.0,
                        "url": DOWNLOAD + item + "/" + quote(f["name"])})
     if not tracks:

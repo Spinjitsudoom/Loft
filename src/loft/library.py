@@ -209,6 +209,26 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
     }
 
 
+def my_audiobooks(cfg: Config, user) -> list[dict]:
+    """This person's audiobooks (ones they have listened to or given a status), the latest first, with
+    their length, place and status."""
+    with session(cfg.db_path) as con:
+        mine = statuses.statuses_for(con, user.id)
+        rows = con.execute(
+            "SELECT b.*, (SELECT SUM(seconds) FROM audio_tracks t WHERE t.book_id = b.id) AS length, "
+            "p.locator, p.page, p.finished, p.position, p.updated_at AS heard_at FROM books b "
+            "LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ? AND p.file_id = 0 "
+            "WHERE b.source != '' AND (p.book_id IS NOT NULL OR b.id IN (SELECT value FROM json_each(?)))",
+            (user.id, json.dumps(list(mine)))).fetchall()
+    books = [{**book_card(r), "seconds": r["length"] or 0.0,
+              "place": listening_place(r) if r["heard_at"] is not None else None,
+              "position": r["position"] or 0.0,   # how far through the whole book
+              "status": mine.get(r["id"], ("unread",))[0],
+              "_at": max(r["heard_at"] or 0, mine.get(r["id"], (None, 0))[1])} for r in rows]
+    books.sort(key=lambda b: -b.pop("_at"))
+    return books
+
+
 def _audio(con, book_id: int, user) -> dict:
     tracks = [{"number": t["number"], "title": t["title"], "seconds": t["seconds"], "url": t["url"],
                "readers": json.loads(t["readers"] or "[]")}
