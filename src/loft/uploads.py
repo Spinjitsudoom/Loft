@@ -129,7 +129,7 @@ def _same_as(cfg: Config, title: str, authors: list[str]) -> list[dict]:
     if not title:
         return []
     with session(cfg.db_path) as con:
-        rows = con.execute("SELECT * FROM books WHERE title = ? COLLATE NOCASE", (title,)).fetchall()
+        rows = con.execute("SELECT * FROM books WHERE title = ? COLLATE NOCASE AND source = ''", (title,)).fetchall()
     first = (authors[0] if authors else "").casefold()
     return [book_card(r) for r in rows if (json.loads(r["authors"] or "[]") or [""])[0].casefold() == first]
 

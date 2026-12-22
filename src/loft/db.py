@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS books (
     added_at     REAL NOT NULL,
     updated_at   REAL NOT NULL,
     locked       TEXT NOT NULL DEFAULT '[]',   -- JSON list of fields the admin set; scans leave them alone
-    title_from_name INTEGER                    -- 1 when the title was made from the file's name (NULL: not known yet)
+    title_from_name INTEGER,                   -- 1 when the title was made from the file's name (NULL: not known yet)
+    source       TEXT NOT NULL DEFAULT '',     -- '' for the library's own books; 'librivox' for a kept recording
+    source_id    TEXT                          -- its id there (the archive.org item)
 );
 CREATE INDEX IF NOT EXISTS books_added ON books(added_at);
 CREATE INDEX IF NOT EXISTS books_series ON books(series);
@@ -265,6 +267,17 @@ CREATE TABLE IF NOT EXISTS loans (
 CREATE UNIQUE INDEX IF NOT EXISTS loans_open ON loans(user_id, book_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS loans_user ON loans(user_id, out_at);
 CREATE INDEX IF NOT EXISTS loans_book ON loans(book_id);
+
+-- 0.2.2: an audiobook's chapters (librivox.py), played from archive.org. Its books row has source 'librivox'.
+CREATE TABLE IF NOT EXISTS audio_tracks (
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    number  INTEGER NOT NULL,              -- from 0, in playing order
+    title   TEXT NOT NULL,
+    seconds REAL NOT NULL,
+    url     TEXT NOT NULL,
+    readers TEXT NOT NULL DEFAULT '[]',    -- JSON list of names
+    PRIMARY KEY (book_id, number)
+);
 """
 
 
@@ -277,7 +290,15 @@ MIGRATIONS = [
     ("book_files", "layout", "TEXT"),
     ("book_files", "layout_rev", "INTEGER NOT NULL DEFAULT 0"),
     ("books", "spine_colors", "TEXT"),
+    # 0.2.2: where a book came from when it isn't a file ('librivox'), and its id there. '' is the library's own.
+    ("books", "source", "TEXT NOT NULL DEFAULT ''"),
+    ("books", "source_id", "TEXT"),
 ]
+
+# Made after the columns above exist (SCHEMA runs first, on databases that don't have them yet).
+AFTER_MIGRATIONS = """
+CREATE UNIQUE INDEX IF NOT EXISTS books_source ON books(source, source_id) WHERE source != '';
+"""
 
 
 def migrate(con: sqlite3.Connection) -> None:
@@ -285,6 +306,7 @@ def migrate(con: sqlite3.Connection) -> None:
         have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
         if have and column not in have:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    con.executescript(AFTER_MIGRATIONS)
     con.commit()
 
 

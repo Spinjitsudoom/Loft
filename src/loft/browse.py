@@ -15,7 +15,7 @@ from .config import Config
 from .db import session
 from . import statuses
 from .libsettings import get_library
-from .library import book_card
+from .library import LIBRARY, book_card
 
 KINDS = ("series", "section", "author")
 STATUSES = statuses.STATUSES   # want, unread, reading, incomplete, abandoned, finished
@@ -44,7 +44,7 @@ def _section_of(tags: list[str], sections: list[dict]) -> str:
 def _books(cfg: Config, user) -> list[dict]:
     sections = get_library(cfg)["sections"]
     with session(cfg.db_path) as con:
-        rows = con.execute("SELECT * FROM books").fetchall()
+        rows = con.execute(f"SELECT * FROM books WHERE {LIBRARY}").fetchall()
         files = defaultdict(list)
         for f in con.execute("SELECT f.book_id, f.format, f.size, p.count FROM book_files f "
                              "LEFT JOIN page_info p ON p.file_id = f.id AND p.mtime = f.mtime"):
@@ -170,7 +170,7 @@ def sections_report(cfg: Config) -> dict:
     left: dict = defaultdict(int)
     untagged = 0
     with session(cfg.db_path) as con:
-        for r in con.execute("SELECT tags FROM books"):
+        for r in con.execute(f"SELECT tags FROM books WHERE {LIBRARY}"):
             tags = json.loads(r["tags"] or "[]")
             where = _section_of(tags, sections)
             counts[where] += 1

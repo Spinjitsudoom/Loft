@@ -30,6 +30,9 @@ SORTS = {
               "(SELECT COUNT(*) FROM ratings r WHERE r.book_id = books.id) DESC, sort_title COLLATE NOCASE, id",
 }
 SERIES_ORDER = "COALESCE(series_index, 1e9), sort_title COLLATE NOCASE"
+# The library's own books. A kept LibriVox recording (source 'librivox') belongs only to the people
+# listening to it: library-wide lists leave it out, personal ones (shelves, statuses, Continue) keep it.
+LIBRARY = "books.source = ''"
 
 
 def book_card(row) -> dict:
@@ -43,6 +46,7 @@ def book_card(row) -> dict:
         "color": row["cover_color"],
         "spine": row["spine_colors"].split() if row["spine_colors"] else None,  # [base, accent] for the stacks
         "cover_v": int(row["updated_at"]),  # changes when the cover might have, so browsers fetch it again
+        "audio": bool(row["source"]),  # an audiobook (from LibriVox), played rather than read
     }
 
 
@@ -53,23 +57,23 @@ def home(cfg: Config, user) -> dict:
     rows_by_kind: dict[str, list[dict]] = {"continue": [], "shelves": [], "recent": [], "series": [], "genres": []}
     with session(cfg.db_path) as con:
         recent = [book_card(r) for r in con.execute(
-            f"SELECT * FROM books ORDER BY {SORTS['added']} LIMIT ?", (RECENT,))]
+            f"SELECT * FROM books WHERE {LIBRARY} ORDER BY {SORTS['added']} LIMIT ?", (RECENT,))]
         if not recent:
             return {"hero": None, "hero_kind": None, "hero_progress": None, "rows": []}
         rows_by_kind["recent"].append({"title": "Recently added", "kind": "recent", "value": None, "books": recent})
 
         for s in con.execute(
-                "SELECT series FROM books WHERE series != '' GROUP BY series HAVING COUNT(*) >= 2 "
+                f"SELECT series FROM books WHERE series != '' AND {LIBRARY} GROUP BY series HAVING COUNT(*) >= 2 "
                 "ORDER BY MAX(added_at) DESC LIMIT ?", (SERIES_ROWS,)):
             books = [book_card(r) for r in con.execute(
-                f"SELECT * FROM books WHERE series = ? ORDER BY {SERIES_ORDER}", (s["series"],))]
+                f"SELECT * FROM books WHERE series = ? AND {LIBRARY} ORDER BY {SERIES_ORDER}", (s["series"],))]
             rows_by_kind["series"].append({"title": s["series"], "kind": "series", "value": s["series"], "books": books})
 
         for t in con.execute(
-                "SELECT j.value AS tag, COUNT(*) AS n FROM books, json_each(books.tags) j "
+                f"SELECT j.value AS tag, COUNT(*) AS n FROM books, json_each(books.tags) j WHERE {LIBRARY} "
                 "GROUP BY j.value HAVING n >= ? ORDER BY n DESC, j.value LIMIT ?", (TAG_MIN_BOOKS, TAG_ROWS)):
             books = [book_card(r) for r in con.execute(
-                "SELECT books.* FROM books, json_each(books.tags) j WHERE j.value = ? "
+                f"SELECT books.* FROM books, json_each(books.tags) j WHERE j.value = ? AND {LIBRARY} "
                 f"ORDER BY {SORTS['title']} LIMIT ?", (t["tag"], TAG_ROW_BOOKS))]
             rows_by_kind["genres"].append({"title": t["tag"], "kind": "tag", "value": t["tag"], "books": books})
 
@@ -133,20 +137,20 @@ def _filter(kind: str | None, value: str | None, user=None, cfg: Config | None =
                 mine = statuses.statuses_for(con, user.id)
             if status == "unread":   # Not started: also every book with no status at all
                 others = [bid for bid, (s, _) in mine.items() if s != "unread"]
-                return "WHERE id NOT IN (SELECT value FROM json_each(?))", (json.dumps(others),)
+                return f"WHERE {LIBRARY} AND id NOT IN (SELECT value FROM json_each(?))", (json.dumps(others),)
             return ("WHERE id IN (SELECT value FROM json_each(?))",
                     (json.dumps([bid for bid, (s, _) in mine.items() if s == status]),))
         # Only the person's own shelf: someone else's matches nothing (and list_books says it doesn't exist).
         return ("WHERE id IN (SELECT sb.book_id FROM shelf_books sb JOIN shelves s ON s.id = sb.shelf_id "
                 "WHERE s.id = ? AND s.user_id = ?)", (value, user.id))
     if not kind or value is None:
-        return "", ()
+        return f"WHERE {LIBRARY}", ()
     if kind == "series":
-        return "WHERE series = ?", (value,)
+        return f"WHERE series = ? AND {LIBRARY}", (value,)
     if kind == "tag":
-        return "WHERE EXISTS (SELECT 1 FROM json_each(books.tags) j WHERE j.value = ?)", (value,)
+        return f"WHERE EXISTS (SELECT 1 FROM json_each(books.tags) j WHERE j.value = ?) AND {LIBRARY}", (value,)
     if kind == "author":
-        return "WHERE EXISTS (SELECT 1 FROM json_each(books.authors) j WHERE j.value = ?)", (value,)
+        return f"WHERE EXISTS (SELECT 1 FROM json_each(books.authors) j WHERE j.value = ?) AND {LIBRARY}", (value,)
     raise ValueError(f"Unknown filter {kind!r}")
 
 
@@ -181,7 +185,8 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
         series_books = []
         if row["series"]:
             series_books = [book_card(r) for r in con.execute(
-                f"SELECT * FROM books WHERE series = ? AND id != ? ORDER BY {SERIES_ORDER}", (row["series"], book_id))]
+                f"SELECT * FROM books WHERE series = ? AND id != ? AND {LIBRARY} ORDER BY {SERIES_ORDER}",
+                (row["series"], book_id))]
         rating = ratings.summary(con, book_id, user.id if user else None)
         loan = loans.loan_for(con, user.id if user else None, book_id)
     return {
@@ -215,13 +220,14 @@ _index_lock = threading.Lock()
 def _search_index(cfg: Config, con) -> fuzzy.Index:
     """The word index of the library, built again only when its books have changed (added, removed, or
     any detail edited: every change stamps updated_at)."""
-    signature = tuple(con.execute("SELECT count(*), max(updated_at), max(id) FROM books").fetchone())
+    signature = tuple(con.execute(f"SELECT count(*), max(updated_at), max(id) FROM books WHERE {LIBRARY}").fetchone())
     key = str(cfg.db_path)
     with _index_lock:
         kept = _indexes.get(key)
         if kept and kept[0] == signature:
             return kept[1]
-        rows = con.execute("SELECT id, title, sort_title, series, authors, tags, description FROM books").fetchall()
+        rows = con.execute("SELECT id, title, sort_title, series, authors, tags, description FROM books "
+                           f"WHERE {LIBRARY}").fetchall()
         index = fuzzy.Index({"id": r["id"], "title": r["title"], "sort_title": r["sort_title"], "series": r["series"],
                              "authors": json.loads(r["authors"] or "[]"), "tags": json.loads(r["tags"] or "[]"),
                              "description": r["description"]} for r in rows)

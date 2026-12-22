@@ -295,7 +295,8 @@ def _scan_root(cfg: Config, con: sqlite3.Connection, root: Path, allow_txt: bool
     for k in gone:
         con.execute("DELETE FROM book_files WHERE id = ?", (k["id"],))
     # Any book left without a file (gone, or whose file moved to another book) goes too.
-    for r in con.execute("SELECT id, title FROM books b WHERE NOT EXISTS "
+    # (A kept audiobook has no files; it isn't the library's to remove.)
+    for r in con.execute("SELECT id, title FROM books b WHERE b.source = '' AND NOT EXISTS "
                          "(SELECT 1 FROM book_files f WHERE f.book_id = b.id)").fetchall():
         _delete_book(cfg, con, r["id"])
         removed += 1

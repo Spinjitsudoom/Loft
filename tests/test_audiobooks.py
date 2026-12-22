@@ -1,0 +1,123 @@
+"""LibriVox audiobooks inside Loft: kept apart from the library's own lists, on each listener's own."""
+
+import json
+import sqlite3
+import time
+
+import pytest
+
+from loft.db import session
+
+
+def add_audiobook(cfg, title="The Secret Garden", tracks=3, seconds=600.0, item=None) -> int:
+    """A kept LibriVox recording: a book with chapters and no files."""
+    now = time.time()
+    with session(cfg.db_path) as con:
+        bid = con.execute(
+            "INSERT INTO books(title, sort_title, authors, author_sort, added_at, updated_at, title_from_name, "
+            "source, source_id) VALUES (?, ?, ?, ?, ?, ?, 0, 'librivox', ?)",
+            (title, title.casefold(), json.dumps(["Frances Hodgson Burnett"]), "Burnett, Frances Hodgson",
+             now, now, item or f"item_{title.replace(' ', '_').casefold()}")).lastrowid
+        for n in range(tracks):
+            con.execute("INSERT INTO audio_tracks(book_id, number, title, seconds, url, readers) VALUES (?,?,?,?,?,?)",
+                        (bid, n, f"Chapter {n + 1}", seconds, f"https://archive.org/download/x/{n}.mp3",
+                         json.dumps(["Karen Savage"])))
+    return bid
+
+
+def _ids(books):
+    return {b["id"] for b in books}
+
+
+def _row_ids(home):
+    return {b["id"] for row in home["rows"] for b in row["books"]} | ({home["hero"]["id"]} if home["hero"] else set())
+
+
+def test_book_card_says_audio(cfg, add):
+    from loft.library import book_card
+    ebook = add("A Garden Book")
+    audio = add_audiobook(cfg)
+    with session(cfg.db_path) as con:
+        assert book_card(con.execute("SELECT * FROM books WHERE id = ?", (audio,)).fetchone())["audio"] is True
+        assert book_card(con.execute("SELECT * FROM books WHERE id = ?", (ebook,)).fetchone())["audio"] is False
+
+
+def test_audiobook_left_out_of_library_lists(client, cfg, add):
+    ebook = add("A Garden Book", tags=("Gardens",))
+    add("Another Garden", tags=("Gardens",))
+    add("Third Garden", tags=("Gardens",))
+    audio = add_audiobook(cfg)
+    with session(cfg.db_path) as con:   # an audiobook carrying the same tag must not make or join genre rows
+        con.execute("UPDATE books SET tags = ? WHERE id = ?", (json.dumps(["Gardens"]), audio))
+
+    home = client.get("/api/home").json()
+    assert ebook in _row_ids(home) and audio not in _row_ids(home)
+    everything = client.get("/api/books", params={"limit": 200}).json()
+    assert ebook in _ids(everything["books"]) and audio not in _ids(everything["books"])
+    assert everything["total"] == len(everything["books"])
+    for kind, value in (("tag", "Gardens"), ("author", "Frances Hodgson Burnett"), ("status", "unread")):
+        listed = client.get("/api/books", params={"kind": kind, "value": value, "limit": 200}).json()
+        assert audio not in _ids(listed["books"]), kind
+    assert audio not in _ids(client.get("/api/search", params={"q": "secret garden"}).json())
+    stacks = json.dumps(client.get("/api/stacks").json())
+    assert f'"id": {audio},' not in stacks
+
+    from loft import autofill, check, uploads
+    checked = check.problems(cfg)["items"]
+    assert audio not in {b["id"] for item in checked for b in ([item["book"]] if "book" in item else item.get("books", []))}
+    autofill._enqueue(cfg)
+    with session(cfg.db_path) as con:
+        assert not con.execute("SELECT 1 FROM autofill WHERE book_id = ?", (audio,)).fetchone()
+    assert uploads._same_as(cfg, "The Secret Garden", ["Frances Hodgson Burnett"]) == []
+
+
+def test_audiobook_on_personal_lists(client, cfg):
+    from loft import statuses
+    audio = add_audiobook(cfg)
+    me = client.get("/api/me").json()
+    statuses.set_status(cfg, me["id"], audio, "reading")
+    reading = client.get("/api/books", params={"kind": "status", "value": "reading"}).json()
+    assert audio in _ids(reading["books"])
+    shelf = client.post("/api/shelves", json={"name": "Listening"}).json()
+    assert client.put(f"/api/shelves/{shelf['id']}/books/{audio}").status_code == 200
+    on_shelf = client.get("/api/books", params={"kind": "shelf", "value": shelf["id"]}).json()
+    assert audio in _ids(on_shelf["books"])
+
+
+def test_scan_keeps_audiobooks(client, cfg, tmp_path):
+    from loft.scanner import scan
+    audio = add_audiobook(cfg)
+    scan(cfg)
+    scan(cfg)
+    other = tmp_path / "more"
+    other.mkdir()
+    folders = [str(d) for d in cfg.books_dirs]
+    assert client.patch("/api/library", json={"books_dirs": [*folders, str(other)]}).status_code == 200
+    assert client.patch("/api/library", json={"books_dirs": folders}).status_code == 200
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT 1 FROM books WHERE id = ?", (audio,)).fetchone()
+        assert con.execute("SELECT COUNT(*) FROM audio_tracks WHERE book_id = ?", (audio,)).fetchone()[0] == 3
+
+
+def test_migration_adds_source_to_old_database(tmp_path):
+    from loft.db import connect
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, sort_title TEXT NOT NULL,
+        authors TEXT NOT NULL DEFAULT '[]', author_sort TEXT NOT NULL DEFAULT '', series TEXT NOT NULL DEFAULT '',
+        series_index REAL, description TEXT NOT NULL DEFAULT '', publisher TEXT NOT NULL DEFAULT '',
+        published TEXT NOT NULL DEFAULT '', language TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '[]',
+        calibre_id INTEGER, cover_color TEXT, has_cover INTEGER NOT NULL DEFAULT 0, added_at REAL NOT NULL,
+        updated_at REAL NOT NULL);
+        INSERT INTO books(title, sort_title, added_at, updated_at) VALUES ('Old', 'old', 1, 1);""")
+    old.commit()
+    old.close()
+    con = connect(path)
+    row = con.execute("SELECT source, source_id FROM books").fetchone()
+    assert (row["source"], row["source_id"]) == ("", None)
+    con.execute("INSERT INTO books(title, sort_title, added_at, updated_at, source, source_id) "
+                "VALUES ('A', 'a', 1, 1, 'librivox', 'x')")
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute("INSERT INTO books(title, sort_title, added_at, updated_at, source, source_id) "
+                    "VALUES ('B', 'b', 1, 1, 'librivox', 'x')")
+    con.close()

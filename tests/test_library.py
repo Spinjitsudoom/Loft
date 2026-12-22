@@ -36,7 +36,7 @@ def test_card_shape(cfg, add):
     card = library.home(cfg, None)["hero"]
     assert card.pop("cover_v") > 0
     assert card == {"id": bid, "title": "The Long Road", "authors": ["A. Marlow"], "series": "Road",
-                    "series_index": 2.0, "has_cover": False, "color": None, "spine": None}
+                    "series_index": 2.0, "has_cover": False, "color": None, "spine": None, "audio": False}
 
 
 def test_empty_library(cfg):

@@ -89,7 +89,7 @@ def _suggested_sections(cfg: Config) -> list[dict]:
     """The suggested sections the library's books would fill (with only the tags they have)."""
     with session(cfg.db_path) as con:
         have = {r[0].casefold(): r[0] for r in con.execute(
-            "SELECT DISTINCT j.value FROM books, json_each(books.tags) j WHERE j.type = 'text'")}
+            "SELECT DISTINCT j.value FROM books, json_each(books.tags) j WHERE j.type = 'text' AND books.source = ''")}
     out = []
     for name, tags in SUGGESTED_SECTIONS:
         found = [have[t.casefold()] for t in tags if t.casefold() in have]
@@ -303,7 +303,7 @@ def _forget_folders(cfg: Config, roots: list[str]) -> None:
     with session(cfg.db_path) as con:
         for root in roots:
             con.execute("DELETE FROM book_files WHERE root = ?", (root,))
-        gone = con.execute("SELECT id, title FROM books b WHERE NOT EXISTS "
+        gone = con.execute("SELECT id, title FROM books b WHERE b.source = '' AND NOT EXISTS "
                            "(SELECT 1 FROM book_files f WHERE f.book_id = b.id)").fetchall()
         for i, r in enumerate(gone):
             if i < scanner.LOGGED_EACH:

@@ -140,7 +140,7 @@ def _enqueue(cfg: Config) -> None:
         started = con.execute("SELECT 1 FROM meta WHERE key = ?", (STARTED,)).fetchone()
         state = "waiting" if started else "before"
         con.execute("INSERT INTO autofill(book_id, state) SELECT id, ? FROM books "
-                    "WHERE id NOT IN (SELECT book_id FROM autofill)", (state,))
+                    "WHERE source = '' AND id NOT IN (SELECT book_id FROM autofill)", (state,))
         if not started:
             con.execute("INSERT INTO meta(key, value) VALUES (?, ?)", (STARTED, str(time.time())))
 

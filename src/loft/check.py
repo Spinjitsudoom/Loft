@@ -82,13 +82,13 @@ def _norm(text: str) -> str:
 
 
 def problems(cfg: Config) -> dict:
-    from .library import book_card
+    from .library import LIBRARY, book_card
 
     items: list[dict] = []
     report = last_report(cfg)
     with session(cfg.db_path) as con:
         ignored = _ignored(con)
-        cards = {r["id"]: (book_card(r), r) for r in con.execute("SELECT * FROM books")}
+        cards = {r["id"]: (book_card(r), r) for r in con.execute(f"SELECT * FROM books WHERE {LIBRARY}")}
 
         for r in con.execute("SELECT c.file_id, c.status, f.book_id, f.format FROM file_checks c "
                              "JOIN book_files f ON f.id = c.file_id WHERE c.status != 'ok' ORDER BY f.path"):
