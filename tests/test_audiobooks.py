@@ -239,3 +239,40 @@ def test_your_audiobooks(client, cfg, add):
     assert mine[0]["place"] == {"track": 1, "seconds": 40.0, "speed": 1.0, "finished": False}
     assert mine[0]["status"] == "reading" and mine[1]["status"] == "finished"
     assert mine[0]["position"] == pytest.approx(140 / 200) and mine[1]["position"] == 1.0
+
+
+def test_old_place_saved_late_does_not_undo_a_finish(client, cfg):
+    """A device that loaded the book before it was finished elsewhere sends its old place, dated when
+    it was loaded: the finish stands."""
+    audio = add_audiobook(cfg, tracks=2, seconds=600)
+    loaded = time.time() - 60
+    client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 595})
+    client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 0, "at": loaded})
+    assert client.get(f"/api/books/{audio}/status").json()["status"] == "finished"
+    assert client.get(f"/api/books/{audio}").json()["loan"]["mine"] is None
+
+
+def test_chapter_of_unknown_length_keeps_its_place(client, cfg):
+    """archive.org sometimes gives no length: the place isn't cut to 0, and starting the last chapter
+    doesn't finish the book."""
+    audio = add_audiobook(cfg, tracks=3, seconds=0)
+    r = client.put(f"/api/books/{audio}/listening", json={"track": 2, "seconds": 3})
+    assert r.json() == {"track": 2, "seconds": 3.0, "speed": 1.0, "finished": False}
+    assert client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 120}).json()["seconds"] == 120.0
+    assert client.get(f"/api/books/{audio}/status").json()["status"] == "reading"
+
+
+def test_player_fills_in_an_unknown_chapter_length(client, cfg):
+    audio = add_audiobook(cfg, tracks=2, seconds=0)
+    client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 10, "length": 1200.5})
+    tracks = client.get(f"/api/books/{audio}").json()["audio"]["tracks"]
+    assert [t["seconds"] for t in tracks] == [1200.5, 0]
+    # a known length is archive.org's, not the player's
+    client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 10, "length": 5})
+    assert client.get(f"/api/books/{audio}").json()["audio"]["tracks"][0]["seconds"] == 1200.5
+    # then the last chapter finishes the book as usual
+    client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 10, "length": 300})
+    assert client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 299}).json()["finished"] is True
+    for bad in (-1, 0, 10 ** 9):
+        r = client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 1, "length": bad})
+        assert r.status_code in (400, 422), bad

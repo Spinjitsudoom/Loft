@@ -228,3 +228,21 @@ def test_search_by_language_and_total(cfg, net):
     assert found["total"] == 21
     with pytest.raises(ValueError):
         librivox.search(cfg, "garden", lang="Klingon")
+
+
+def test_search_mixes_title_and_author_words(cfg, net):
+    """'dickens christmas': one word from the author, one from the title."""
+    _, asked = net
+    librivox.search(cfg, "Dickens christmas")
+    q = parse_qs(urlparse(asked[0]).query)["q"][0]
+    assert "(title:dickens OR creator:dickens) AND (title:christmas OR creator:christmas)" in q
+
+
+def test_search_words_are_never_query_operators(cfg, net):
+    """'War AND Peace' searched as words; archive.org refuses a query with a stray AND, OR or NOT."""
+    _, asked = net
+    librivox.search(cfg, "War AND Peace or NOT")
+    q = parse_qs(urlparse(asked[0]).query)["q"][0]
+    words = q.split("collection:librivoxaudio AND ", 1)[1]
+    assert "(title:and OR creator:and)" in words and "(title:not OR creator:not)" in words
+    assert " NOT " not in words and "(AND" not in words and ":AND" not in words

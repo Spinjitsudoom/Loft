@@ -136,6 +136,7 @@ class ListeningIn(BaseModel):
     seconds: float
     speed: float = 1.0
     at: float | None = None
+    length: float | None = None   # the chapter's length as the player found it, for one archive.org left out
 
 
 class ProgressIn(BaseModel):
@@ -1096,7 +1097,7 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     def put_listening(book_id: int, body: ListeningIn, user: User = Depends(current_user)):
         try:
             return reading.save_listening(cfg, user.id, book_id, track=body.track, seconds=body.seconds,
-                                          speed=body.speed, at=body.at)
+                                          speed=body.speed, at=body.at, length=body.length)
         except LookupError:
             raise HTTPException(404, "No such audiobook")
         except ValueError as e:

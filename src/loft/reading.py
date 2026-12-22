@@ -81,6 +81,7 @@ def _keep_place(cfg: Config, user_id: int, book_id: int, *, file_id: int, page: 
 
 
 FINISH_SLACK = 10   # an audiobook within this many seconds of its last chapter's end is finished
+MAX_CHAPTER = 24 * 3600   # seconds; a longer "length" from a player is nonsense
 SPEEDS = (0.5, 3.0)
 
 
@@ -92,7 +93,7 @@ def listening_place(row) -> dict:
 
 
 def save_listening(cfg: Config, user_id: int, book_id: int, *, track: int, seconds: float, speed: float = 1.0,
-                   at: float | None = None) -> dict:
+                   at: float | None = None, length: float | None = None) -> dict:
     """Keep this person's place in an audiobook: which chapter, how far into it, at what speed. Kept as
     their progress (file 0, the chapter as the page), so listening is reading: it starts, finishes and
     returns the book as reading does, and shows in Continue."""
@@ -103,18 +104,26 @@ def save_listening(cfg: Config, user_id: int, book_id: int, *, track: int, secon
         raise ValueError("A place in an audiobook can’t be before its start")
     if not SPEEDS[0] <= speed <= SPEEDS[1]:
         raise ValueError(f"The speed is between {SPEEDS[0]:g}× and {SPEEDS[1]:g}×")
+    if length is not None and not (isinstance(length, (int, float)) and not isinstance(length, bool)
+                                   and math.isfinite(length) and 0 < length <= MAX_CHAPTER):
+        raise ValueError("A chapter's length is more than 0 seconds and at most a day")
     with session(cfg.db_path) as con:
         row = con.execute("SELECT source FROM books WHERE id = ?", (book_id,)).fetchone()
         lengths = [r[0] for r in con.execute("SELECT seconds FROM audio_tracks WHERE book_id = ? ORDER BY number",
                                              (book_id,))]
-    if not row or not row["source"] or not lengths:
-        raise LookupError(book_id)
-    track = int(track)
-    if not 0 <= track < len(lengths):
-        raise ValueError("That audiobook has no such chapter")
-    seconds = min(float(seconds), lengths[track])
+        if not row or not row["source"] or not lengths:
+            raise LookupError(book_id)
+        track = int(track)
+        if not 0 <= track < len(lengths):
+            raise ValueError("That audiobook has no such chapter")
+        if length and not lengths[track]:   # archive.org gave none: the player's, once it has the file
+            con.execute("UPDATE audio_tracks SET seconds = ? WHERE book_id = ? AND number = ? AND seconds = 0",
+                        (float(length), book_id, track))
+            lengths[track] = float(length)
+    known = lengths[track] > 0   # an unknown length (0) neither cuts the place nor finishes the book
+    seconds = min(float(seconds), lengths[track]) if known else float(seconds)
     total = sum(lengths) or 1.0
-    finished = track == len(lengths) - 1 and seconds >= lengths[track] - FINISH_SLACK
+    finished = known and track == len(lengths) - 1 and seconds >= lengths[track] - FINISH_SLACK
     _keep_place(cfg, user_id, book_id, file_id=0, page=track, pages=len(lengths),
                 position=min(1.0, (sum(lengths[:track]) + seconds) / total), finished=finished, at=at,
                 locator={"track": track, "seconds": seconds, "speed": float(speed)})

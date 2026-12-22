@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SLEEP, bookFraction, clock, leftText, lengthText, nextSpeed, placeAfter } from "../../src/loft/web/js/audio.js";
+import { SLEEP, afterChapter, bookFraction, clock, leftText, lengthText, listeningKey, nextSpeed, placeAfter, placeKeeper } from "../../src/loft/web/js/audio.js";
 
 const tracks = [{ seconds: 100 }, { seconds: 200 }, { seconds: 300 }];
 
@@ -49,4 +49,35 @@ test("skipping moves across chapter ends", () => {
 
 test("the sleep timer's choices", () => {
   assert.deepEqual(SLEEP, [15, 30, 60, "chapter"]);
+});
+
+
+test("a place loaded from the server is not saved back", () => {
+  const keep = placeKeeper();
+  assert.equal(keep.dirty, false);
+  assert.equal(keep.take(), null);          // nothing to save: a tab switch sends nothing
+});
+
+test("a place changed here is saved once, dated when it changed", () => {
+  const keep = placeKeeper();
+  keep.change(1_700_000_000_000);
+  keep.change(1_700_000_005_000);
+  assert.equal(keep.dirty, true);
+  assert.equal(keep.take(), 1_700_000_005);  // seconds, as the server's "at"
+  assert.equal(keep.take(), null);
+  keep.change(1_700_000_009_000);
+  keep.loaded();                             // the server's place replaced it
+  assert.equal(keep.take(), null);
+});
+
+test("each person's last audiobook is kept apart on a shared device", () => {
+  assert.notEqual(listeningKey(1), listeningKey(2));
+  assert.equal(listeningKey(7), listeningKey(7));
+});
+
+test("the end of a chapter: on to the next, or stop there for the sleep timer", () => {
+  assert.deepEqual(afterChapter(0, 3, false), { track: 1, play: true });
+  assert.deepEqual(afterChapter(0, 3, true), { track: 1, play: false });   // ready at the next, not replaying this
+  assert.deepEqual(afterChapter(2, 3, false), { track: 2, play: false, end: true });
+  assert.deepEqual(afterChapter(2, 3, true), { track: 2, play: false, end: true });
 });

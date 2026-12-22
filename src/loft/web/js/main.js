@@ -89,7 +89,7 @@ async function route() {
       applyLook(await loadPrefs(true));
       offline.setUser(state.me.id);
       offline.flush().then(() => offline.resume());
-      startPlayer();
+      startPlayer(state.me.id);
     } catch (e) {
       // The server can't be reached: whoever was signed in here last can still read what they downloaded.
       let kept = null;
@@ -183,8 +183,8 @@ function wireTopbar() {
     if (q) location.hash = `#/search?q=${encodeURIComponent(q)}`;
   });
   app.querySelector("[data-signout]").addEventListener("click", async () => {
+    await stopPlayer();   // keeps your place while you're still signed in
     await api("/logout", { method: "POST" }).catch(() => {});
-    stopPlayer();
     state.me = null;
     location.hash = "#/login";
   });

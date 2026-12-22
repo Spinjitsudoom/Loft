@@ -1,12 +1,13 @@
 // The audiobook player: a ledge along the bottom of every screen once something has played. It
 // lives outside #app, which the router redraws on every screen, so it keeps playing as you move
-// around Loft. The audio plays straight from archive.org; your place is saved on the server every
-// 15 seconds while playing, on pause, on changing chapter and when the page is hidden.
+// around Loft. The audio plays straight from archive.org. Your place is saved on the server every
+// 15 seconds while playing, on pause, on changing chapter and when the page is hidden, but only
+// when it changed on this device, dated by that change: an old place never overwrites a newer one.
 import { api, esc, icon } from "./api.js";
 import { coverHTML } from "./cover.js";
-import { bookFraction, clock, nextSpeed, placeAfter } from "./audio.js";
+import { afterChapter, bookFraction, clock, listeningKey, nextSpeed, placeAfter, placeKeeper } from "./audio.js";
 
-const KEY = "loft-listening";     // the last book played on this device, to show again (paused) next time
+const OLD_KEY = "loft-listening"; // 0.2.2rc1 kept one book for everyone on the device; now one per person
 const SAVE_EVERY = 15000;
 const BACK = 15;
 const FORWARD = 30;
@@ -23,6 +24,9 @@ let sleepChoice = "off";          // what was chosen: "15", "30", "60", "chapter
 let pendingSeek = null;
 let lastSave = 0;
 let failed = "";
+let inFlight = Promise.resolve();  // the last save, so a Resume right after a pause reads it back
+let owner = null;                 // who is signed in: their last book is kept under their own key
+const keep = placeKeeper();
 
 const tracks = () => book.audio.tracks;
 const playing = () => !!audio && !audio.paused && !audio.ended;
@@ -31,14 +35,29 @@ export function playerState() {
   return book ? { bookId: book.id, track, seconds: seconds(), playing: playing() } : null;
 }
 
-/** Set up the player (once, after signing in); shows the last book played here, paused. */
-export function startPlayer() {
+/** After signing in: shows this person's last book played on this device, paused. */
+export function startPlayer(userId) {
+  setup();
+  if (!root || (owner === userId && book)) return;
+  owner = userId;
+  try { localStorage.removeItem(OLD_KEY); } catch { /* private window */ }
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(listeningKey(userId)) || "null"); } catch { /* none */ }
+  if (kept && kept.id) load(kept.id, { play: false }).catch(() => forget());
+}
+
+function setup() {
   if (root) return;
   root = document.getElementById("player");
   if (!root) return;
   audio = new Audio();
   audio.preload = "metadata";
   audio.addEventListener("loadedmetadata", () => {
+    const t = book && tracks()[track];
+    if (t && !t.seconds && Number.isFinite(audio.duration) && audio.duration > 0) {
+      t.seconds = audio.duration;   // archive.org gave no length: the file's, sent with the next save
+      t.learned = true;
+    }
     if (pendingSeek !== null) {
       audio.currentTime = Math.min(pendingSeek, audio.duration || pendingSeek);
       pendingSeek = null;
@@ -46,7 +65,7 @@ export function startPlayer() {
     audio.playbackRate = speed;
   });
   audio.addEventListener("timeupdate", tick);
-  audio.addEventListener("play", () => { failed = ""; draw(); });
+  audio.addEventListener("play", () => { failed = ""; keep.change(); draw(); });
   audio.addEventListener("pause", () => { draw(); save(); });
   audio.addEventListener("ended", ended);
   audio.addEventListener("error", () => {
@@ -59,30 +78,36 @@ export function startPlayer() {
     if (!e.target.closest(".pop-wrap")) root.querySelectorAll(".pop").forEach((p) => (p.hidden = true));
   });
   setupMediaSession();
-  let kept = null;
-  try { kept = JSON.parse(localStorage.getItem(KEY) || "null"); } catch { /* none */ }
-  if (kept && kept.id) load(kept.id, { play: false }).catch(() => forget());
 }
 
-/** Stop and hide the player (signing out). */
-export function stopPlayer() {
+/** Stop and hide the player (signing out): keeps the place first, while still signed in. */
+export async function stopPlayer() {
   if (!root) return;
+  if (book && playing()) keep.change();
+  const saving = save();
+  keep.loaded();                    // so the pause below saves nothing more
   if (playing()) audio.pause();
   book = null;
+  owner = null;
   root.hidden = true;
   root.innerHTML = "";
   document.body.classList.remove("has-player");
+  await saving;
 }
 
 function forget() {
-  try { localStorage.removeItem(KEY); } catch { /* private window */ }
+  try { if (owner !== null) localStorage.removeItem(listeningKey(owner)); } catch { /* private window */ }
 }
 
 /** Play this audiobook, from a chapter and time if given, else from your place in it. */
 export async function play(bookId, at = {}) {
-  startPlayer();
-  if (!book || book.id !== bookId) await load(bookId, { play: false });
-  if (at.track !== undefined) setTrack(at.track, at.seconds || 0);
+  setup();
+  // A book sitting paused here may be behind another device: start from the server's place.
+  if (!book || book.id !== bookId || (!playing() && !keep.dirty)) {
+    await inFlight;
+    await load(bookId, { play: false });
+  }
+  if (at.track !== undefined) { setTrack(at.track, at.seconds || 0); keep.change(); }
   audio.play().catch(() => { failed = "Press play to start"; draw(); });
 }
 
@@ -93,13 +118,19 @@ export function pause() {
 async function load(bookId, { play: start }) {
   const b = await api(`/books/${bookId}`);
   if (!b.audio || !b.audio.tracks.length) throw new Error("That isn’t an audiobook");
-  if (book && playing()) audio.pause();
+  if (book && playing()) {          // keep the place in the book being left, then stop it quietly
+    keep.change();
+    save();
+    keep.loaded();
+    audio.pause();
+  }
   book = b;
   const place = b.audio.place;
   speed = (place && place.speed) || 1;
   if (place && !place.finished) setTrack(place.track, place.seconds);
   else setTrack(0, 0);
-  try { localStorage.setItem(KEY, JSON.stringify({ id: b.id })); } catch { /* private window */ }
+  keep.loaded();                    // the server's place: nothing here to save until it changes
+  try { if (owner !== null) localStorage.setItem(listeningKey(owner), JSON.stringify({ id: b.id })); } catch { /* private window */ }
   render();
   if (start) audio.play().catch(() => {});
 }
@@ -123,6 +154,7 @@ function seconds() {
 function jump(delta) {
   const at = placeAfter(tracks(), track, seconds(), delta);
   const wasPlaying = playing();
+  keep.change();
   if (at.track !== track) {
     setTrack(at.track, at.seconds);
     if (wasPlaying) audio.play().catch(() => {});
@@ -136,6 +168,7 @@ function jump(delta) {
 function toChapter(n, autoplay = true) {
   if (n < 0 || n >= tracks().length) return;
   setTrack(n, 0);
+  keep.change();
   if (autoplay) audio.play().catch(() => {});
   save();
 }
@@ -150,31 +183,43 @@ function next() {
 }
 
 function ended() {
-  if (sleep === "chapter") sleep = null;
-  else if (track < tracks().length - 1) { toChapter(track + 1); return; }
+  const stopHere = sleep === "chapter";
+  if (stopHere) { sleep = null; sleepChoice = "off"; }
+  const after = afterChapter(track, tracks().length, stopHere);
+  keep.change();
+  if (!after.end) {                 // on to the next chapter; waiting at its start if the timer stopped here
+    setTrack(after.track, 0);
+    if (after.play) audio.play().catch(() => {});
+  }
   save();
   draw();
 }
 
 function tick() {
   if (sleep && sleep !== "chapter" && Date.now() >= sleep) { sleep = null; audio.pause(); }
+  if (playing()) keep.change();
   if (playing() && Date.now() - lastSave >= SAVE_EVERY) save();
   draw();
 }
 
-/** Keep your place on the server (with keepalive when the page is going away). */
+/** Keep your place on the server, if it changed here (with keepalive when the page is going away). */
 function save(leaving = false) {
-  if (!book) return;
+  if (!book) return Promise.resolve();
+  const when = keep.take();
+  if (when === null) return Promise.resolve();
   lastSave = Date.now();
   const t = tracks()[track];
-  const at = audio.ended ? t.seconds : Math.min(seconds(), t.seconds);
-  const body = JSON.stringify({ track, seconds: at, speed });
-  fetch(`/api/books/${book.id}/listening`, {
+  const length = t.seconds;         // 0: not known yet
+  const place = audio.ended && length ? length : length ? Math.min(seconds(), length) : seconds();
+  const body = JSON.stringify({ track, seconds: place, speed, at: when, length: t.learned ? length : undefined });
+  const bookId = book.id;
+  inFlight = fetch(`/api/books/${bookId}/listening`, {
     method: "PUT", credentials: "same-origin", keepalive: leaving,
     headers: { "Content-Type": "application/json" }, body,
   }).then((r) => {
-    if (r.ok) window.dispatchEvent(new CustomEvent("loft:listened", { detail: { bookId: book && book.id } }));
+    if (r.ok) window.dispatchEvent(new CustomEvent("loft:listened", { detail: { bookId } }));
   }).catch(() => { /* saved next time */ });
+  return inFlight;
 }
 
 // ---------- drawing ----------
@@ -257,6 +302,7 @@ function render() {
   root.querySelectorAll("[data-scrub]").forEach((r) => {
     r.addEventListener("input", () => {
       if (pendingSeek !== null) pendingSeek = Number(r.value); else audio.currentTime = Number(r.value);
+      keep.change();
       draw();
     });
     r.addEventListener("change", () => save());
@@ -321,6 +367,7 @@ function clicked(e) {
   else if (t.matches("[data-speed]")) {
     speed = nextSpeed(speed);
     audio.playbackRate = speed;
+    keep.change();
     draw();
     save();
   } else if (t.matches("[data-sleep-toggle]")) {
@@ -368,7 +415,12 @@ function setupMediaSession() {
   on("seekforward", (d) => jump((d && d.seekOffset) || FORWARD));
   on("previoustrack", previous);
   on("nexttrack", next);
-  on("seekto", (d) => { if (d && Number.isFinite(d.seekTime)) { audio.currentTime = d.seekTime; draw(); } });
+  on("seekto", (d) => {
+    if (!d || !Number.isFinite(d.seekTime)) return;
+    if (pendingSeek !== null) pendingSeek = d.seekTime; else audio.currentTime = d.seekTime;
+    keep.change();
+    draw();
+  });
 }
 
 function updateMediaMetadata() {

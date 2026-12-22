@@ -52,3 +52,27 @@ export function placeAfter(tracks, track, seconds, delta) {
   while (t < tracks.length - 1 && s > tracks[t].seconds) { s -= tracks[t].seconds; t += 1; }
   return { track: t, seconds: Math.min(Math.max(0, s), tracks[t].seconds) };
 }
+
+/** Remembers whether your place changed on this device since it was loaded or last saved, and when:
+ *  only such a place is saved, dated by that change, so a tab that has sat on an old place can't
+ *  send it over a newer one from another device or over a finished book. */
+export function placeKeeper() {
+  let changedAt = 0;   // ms
+  return {
+    change(now = Date.now()) { changedAt = now; },
+    loaded() { changedAt = 0; },
+    get dirty() { return changedAt > 0; },
+    /** The change's time in seconds (the server's "at"), once; null when there's nothing to save. */
+    take() { const at = changedAt; changedAt = 0; return at ? at / 1000 : null; },
+  };
+}
+
+/** Where this device remembers the person's last audiobook (shown again, paused, next time). */
+export const listeningKey = (userId) => `loft-listening:${userId}`;
+
+/** After chapter `track` of `count` ends: the next chapter, playing unless the sleep timer stops at
+ *  the chapter's end; after the last one, the end. */
+export function afterChapter(track, count, sleepAtEnd) {
+  if (track >= count - 1) return { track, play: false, end: true };
+  return { track: track + 1, play: !sleepAtEnd };
+}

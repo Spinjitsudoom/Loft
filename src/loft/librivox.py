@@ -131,9 +131,8 @@ def search(cfg: Config, q: str, page: int = 1, lang: str = "") -> dict:
         found = hit[1]
     else:
         query = f"collection:{COLLECTION}"
-        if words:
-            both = " AND ".join(words)
-            query += f" AND (title:({both}) OR creator:({both}))"
+        if words:   # each word in the title or the author; lowercase, so none is read as AND, OR or NOT
+            query += " AND " + " AND ".join(f"(title:{w} OR creator:{w})" for w in (w.casefold() for w in words))
         if lang:
             query += f" AND language:({' OR '.join((*SEARCH_LANGUAGES[lang], lang))})"
         url = SEARCH + "?" + urlencode([("q", query), *[("fl[]", f) for f in ("identifier", "title", "creator",
