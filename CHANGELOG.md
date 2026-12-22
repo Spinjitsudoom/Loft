@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1 (2026-12-22)
+
+- Updates look after themselves. Everything checks every 6 hours. The server installs a downloaded
+  update by itself between 2 and 6 at night once nobody has used Loft for 30 minutes (any quiet
+  half hour after three days); **Install updates by themselves** in Library settings turns it off.
+  A git checkout pulls with **Update** (never by itself, never with local changes).
+- The desktop app installs updates when it's closed on Windows and Linux (AppImage, .deb), with a
+  notification to restart sooner; on a Mac it downloads the new .dmg and opens it.
+- Loft Lite checks in a background job and offers an update with a notification, once it has
+  checked the file is Loft Lite, the release's version and newer. Its version code now follows
+  the version (0.2.1 is 201).
+- Releasing: a `v*` tag builds every download, Loft Lite signed by the workflow, and publishes
+  the release only when all of them built. Test builds (`0.2.1-test1`) count as older than their
+  release.
+- Fixed: a lookup for a book whose file carries another book's ISBN now also searches by title.
+
 ## 0.2.0 (2026-11-24)
 
 - The stacks: every spine looks bound (cloth, raised ribs, a title label) in two colours picked

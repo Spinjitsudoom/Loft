@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.2.1",
+    "date": "2026-12-22",
+    "new": [
+      {
+        "title": "Loft keeps itself up to date",
+        "text": "A new version installs itself at night, once nobody has read for half an hour. Turn Install updates by themselves off in Library settings to choose the moment with Restart to update instead. A copy run from source updates when you press Update.",
+        "admin": true
+      },
+      {
+        "title": "The apps update themselves too",
+        "text": "The desktop app installs a new version when you close it (on a Mac it opens the new .dmg to drag into Applications). Loft Lite checks in the background and shows a notification when an update is ready: tap it to install."
+      }
+    ],
+    "fixed": [
+      "Looking up a book whose file carries another book’s ISBN finds it by its title too."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-11-24",
     "new": [
