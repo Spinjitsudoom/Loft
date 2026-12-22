@@ -48,15 +48,23 @@ def get_progress(cfg: Config, user_id: int, book_id: int) -> dict | None:
 def save_progress(cfg: Config, user_id: int, book_id: int, *, file_id: int, page: int, pages: int,
                   at: float | None = None, locator: dict | None = None) -> dict:
     locator = check_locator(locator)
+    pages = max(1, int(pages))
+    page = min(max(0, int(page)), pages - 1)
+    position = min(1.0, max(0.0, page / max(1, pages - 1)))
+    _keep_place(cfg, user_id, book_id, file_id=file_id, page=page, pages=pages, position=position,
+                finished=page >= pages - 1, at=at, locator=locator)
+    return get_progress(cfg, user_id, book_id)
+
+
+def _keep_place(cfg: Config, user_id: int, book_id: int, *, file_id: int, page: int, pages: int, position: float,
+                finished: bool, at: float | None, locator: dict | None) -> None:
+    """Save a place, unless a newer one is kept already; reading it takes the book off Want to read and
+    checks it out, or returns it at the end."""
     now = time.time()
     at = now if at is None else float(at)
     if not math.isfinite(at):
         raise ValueError("The reading time must be a real time")
     at = min(at, now + CLOCK_SLACK)  # a device whose clock runs ahead can't lock out the others
-    pages = max(1, int(pages))
-    page = min(max(0, int(page)), pages - 1)
-    position = min(1.0, max(0.0, page / max(1, pages - 1)))
-    finished = page >= pages - 1
     with session(cfg.db_path) as con:
         loans.settle(con, user_id, at)    # a loan quiet for a month before this reading was abandoned
         kept = con.execute(
@@ -70,7 +78,49 @@ def save_progress(cfg: Config, user_id: int, book_id: int, *, file_id: int, page
         statuses.read_now(con, user_id, book_id, at)
         if kept:   # a late save from another device, older than what's kept, moves nothing
             loans.reading(con, user_id, book_id, at, finished)
-    return get_progress(cfg, user_id, book_id)
+
+
+FINISH_SLACK = 10   # an audiobook within this many seconds of its last chapter's end is finished
+SPEEDS = (0.5, 3.0)
+
+
+def listening_place(row) -> dict:
+    """Where someone is in an audiobook, from its progress row."""
+    spot = _locator(row["locator"]) or {}
+    return {"track": int(spot.get("track", row["page"])), "seconds": float(spot.get("seconds", 0.0)),
+            "speed": float(spot.get("speed", 1.0)), "finished": bool(row["finished"])}
+
+
+def save_listening(cfg: Config, user_id: int, book_id: int, *, track: int, seconds: float, speed: float = 1.0,
+                   at: float | None = None) -> dict:
+    """Keep this person's place in an audiobook: which chapter, how far into it, at what speed. Kept as
+    their progress (file 0, the chapter as the page), so listening is reading: it starts, finishes and
+    returns the book as reading does, and shows in Continue."""
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in (track, seconds, speed)) or int(track) != track:
+        raise ValueError("A place in an audiobook is a chapter and how far into it")
+    if seconds < 0:
+        raise ValueError("A place in an audiobook can’t be before its start")
+    if not SPEEDS[0] <= speed <= SPEEDS[1]:
+        raise ValueError(f"The speed is between {SPEEDS[0]:g}× and {SPEEDS[1]:g}×")
+    with session(cfg.db_path) as con:
+        row = con.execute("SELECT source FROM books WHERE id = ?", (book_id,)).fetchone()
+        lengths = [r[0] for r in con.execute("SELECT seconds FROM audio_tracks WHERE book_id = ? ORDER BY number",
+                                             (book_id,))]
+    if not row or not row["source"] or not lengths:
+        raise LookupError(book_id)
+    track = int(track)
+    if not 0 <= track < len(lengths):
+        raise ValueError("That audiobook has no such chapter")
+    seconds = min(float(seconds), lengths[track])
+    total = sum(lengths) or 1.0
+    finished = track == len(lengths) - 1 and seconds >= lengths[track] - FINISH_SLACK
+    _keep_place(cfg, user_id, book_id, file_id=0, page=track, pages=len(lengths),
+                position=min(1.0, (sum(lengths[:track]) + seconds) / total), finished=finished, at=at,
+                locator={"track": track, "seconds": seconds, "speed": float(speed)})
+    with session(cfg.db_path) as con:
+        kept = con.execute("SELECT * FROM progress WHERE user_id = ? AND book_id = ?", (user_id, book_id)).fetchone()
+    return listening_place(kept)
 
 
 def in_progress(cfg: Config, user_id: int, limit: int = 20) -> list[tuple[dict, dict | None]]:

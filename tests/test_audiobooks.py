@@ -121,3 +121,106 @@ def test_migration_adds_source_to_old_database(tmp_path):
         con.execute("INSERT INTO books(title, sort_title, added_at, updated_at, source, source_id) "
                     "VALUES ('B', 'b', 1, 1, 'librivox', 'x')")
     con.close()
+
+
+# ---------- listening: the place, the status, the loan ----------
+
+def _me(client):
+    return client.get("/api/me").json()["id"]
+
+
+def test_listening_saves_place_and_starts_reading(client, cfg):
+    audio = add_audiobook(cfg, tracks=3, seconds=600)
+    r = client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 300, "speed": 1.25})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"track": 1, "seconds": 300.0, "speed": 1.25, "finished": False}
+    assert client.get(f"/api/books/{audio}/status").json()["status"] == "reading"
+    book = client.get(f"/api/books/{audio}").json()
+    assert book["loan"]["mine"] is not None
+    assert book["progress"]["position"] == pytest.approx(900 / 1800)
+    home = client.get("/api/home").json()
+    assert home["hero"]["id"] == audio and home["hero"]["audio"] is True and home["hero_kind"] == "continue"
+
+
+def test_listening_to_the_end_finishes_and_returns(client, cfg):
+    audio = add_audiobook(cfg, tracks=2, seconds=600)
+    client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 10})
+    r = client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 595})
+    assert r.json()["finished"] is True
+    assert client.get(f"/api/books/{audio}/status").json()["status"] == "finished"
+    assert client.get(f"/api/books/{audio}").json()["loan"]["mine"] is None
+    card = client.get("/api/me/loans").json()
+    assert [b["id"] for b in card["returned"]] == [audio] and card["returned"][0]["how"] == "finished"
+
+
+def test_listening_older_save_loses(client, cfg):
+    audio = add_audiobook(cfg)
+    client.put(f"/api/books/{audio}/listening", json={"track": 2, "seconds": 5, "at": time.time()})
+    client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 5, "at": time.time() - 3600})
+    assert client.get(f"/api/books/{audio}").json()["audio"]["place"]["track"] == 2
+
+
+def test_listening_rejects_bad_places(client, cfg, add):
+    audio = add_audiobook(cfg, tracks=3)
+    for body in ({"track": -1, "seconds": 0}, {"track": 3, "seconds": 0}, {"track": 0, "seconds": -5},
+                 {"track": 0, "seconds": 1, "speed": 0}, {"track": 0, "seconds": 1, "speed": 100},
+                 {"track": 0, "seconds": "x"}):
+        assert client.put(f"/api/books/{audio}/listening", json=body).status_code in (400, 422), body
+    assert client.put(f"/api/books/{add('An Ebook')}/listening", json={"track": 0, "seconds": 1}).status_code == 404
+    assert client.put("/api/books/99999/listening", json={"track": 0, "seconds": 1}).status_code == 404
+    # past the end of a chapter: kept at its end
+    assert client.put(f"/api/books/{audio}/listening", json={"track": 0, "seconds": 9999}).json()["seconds"] == 600.0
+
+
+def test_book_page_has_audio_and_place(client, cfg, add):
+    audio = add_audiobook(cfg, tracks=2, seconds=100)
+    book = client.get(f"/api/books/{audio}").json()
+    assert book["source"] == "librivox" and book["files"] == []
+    assert book["audio"]["seconds"] == 200.0 and book["audio"]["place"] is None
+    assert book["audio"]["tracks"][1] == {"number": 1, "title": "Chapter 2", "seconds": 100.0,
+                                          "url": "https://archive.org/download/x/1.mp3", "readers": ["Karen Savage"]}
+    client.put(f"/api/books/{audio}/listening", json={"track": 1, "seconds": 20, "speed": 1.5})
+    assert client.get(f"/api/books/{audio}").json()["audio"]["place"] == {"track": 1, "seconds": 20.0, "speed": 1.5,
+                                                                          "finished": False}
+    ebook = client.get(f"/api/books/{add('An Ebook')}").json()
+    assert ebook["audio"] is False and ebook["source"] == ""
+
+
+def test_ebook_progress_route_refuses_audiobook(client, cfg):
+    audio = add_audiobook(cfg)
+    assert client.put(f"/api/books/{audio}/progress", json={"file_id": 0, "page": 1, "pages": 3}).status_code == 400
+
+
+def test_me_says_listen(client):
+    assert client.get("/api/me").json()["listen"] is True
+    client.patch("/api/library", json={"online_lookups": False})
+    assert client.get("/api/me").json()["listen"] is False
+
+
+def test_librivox_routes_off_with_lookups(client):
+    client.patch("/api/library", json={"online_lookups": False})
+    assert client.get("/api/librivox/search", params={"q": "garden"}).status_code == 404
+    assert client.post("/api/librivox/secret_garden_librivox").status_code == 404
+
+
+def test_librivox_routes(client, cfg, monkeypatch):
+    from loft import librivox
+    monkeypatch.setattr(librivox, "search", lambda cfg_, q, page=1: {"results": [], "page": page, "more": False, "q": q})
+    monkeypatch.setattr(librivox, "keep", lambda cfg_, item: add_audiobook(cfg_, item=item))
+    assert client.get("/api/librivox/search", params={"q": "garden", "page": 2}).json() == \
+        {"results": [], "page": 2, "more": False, "q": "garden"}
+    bid = client.post("/api/librivox/secret_garden_librivox").json()["book_id"]
+    assert client.get(f"/api/books/{bid}").json()["source"] == "librivox"
+
+    def broken(cfg_, item):
+        raise librivox.LookupFailed("LibriVox didn’t answer")
+    monkeypatch.setattr(librivox, "keep", broken)
+    r = client.post("/api/librivox/other_item")
+    assert r.status_code == 502 and "LibriVox" in r.json()["detail"]
+
+
+def test_merge_refuses_audiobooks(client, cfg, add):
+    audio = add_audiobook(cfg)
+    ebook = add("An Ebook")
+    assert client.post(f"/api/books/{ebook}/merge", json={"other": audio}).status_code == 400
+    assert client.post(f"/api/books/{audio}/merge", json={"other": ebook}).status_code == 400

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from . import auth, browse, statuses, check, discussion, editing, flowbooks, joining, libsettings, library, lookups, notifications, openlibrary, book_requests, submissions, pages, reading, settings, shelves, txt, uploads
+from . import auth, browse, librivox, statuses, check, discussion, editing, flowbooks, joining, libsettings, library, lookups, notifications, openlibrary, book_requests, submissions, pages, reading, settings, shelves, txt, uploads
 from .auth import User, admin_user, current_user
 from .config import Config
 from .covers import cover_path
@@ -128,6 +128,14 @@ class StatusIn(BaseModel):
 
 class RatingIn(BaseModel):
     stars: StrictInt | None
+
+
+class ListeningIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+    track: int
+    seconds: float
+    speed: float = 1.0
+    at: float | None = None
 
 
 class ProgressIn(BaseModel):
@@ -249,7 +257,8 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
 
     @app.get("/api/me")
     def me(user: User = Depends(current_user)):
-        return user.json()
+        # listen: the Listen page (LibriVox) is there, as online lookups are on
+        return {**user.json(), "listen": bool(libsettings.get_library(cfg)["online_lookups"])}
 
     @app.get("/api/me/loans")
     def my_loans(user: User = Depends(current_user)):
@@ -1082,6 +1091,38 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                                          pages=body.pages, at=body.at, locator=body.locator)
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    @app.put("/api/books/{book_id}/listening")
+    def put_listening(book_id: int, body: ListeningIn, user: User = Depends(current_user)):
+        try:
+            return reading.save_listening(cfg, user.id, book_id, track=body.track, seconds=body.seconds,
+                                          speed=body.speed, at=body.at)
+        except LookupError:
+            raise HTTPException(404, "No such audiobook")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    # ---------- LibriVox: audiobooks anyone signed in can find and play ----------
+
+    def _librivox(call, *args):
+        if not libsettings.get_library(cfg)["online_lookups"]:
+            raise HTTPException(404, "Listening to LibriVox is off while online lookups are off")
+        try:
+            return call(cfg, *args)
+        except openlibrary.LookupsOff:
+            raise HTTPException(404, "Listening to LibriVox is off while online lookups are off")
+        except openlibrary.LookupFailed as e:
+            raise HTTPException(502, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/librivox/search")
+    def librivox_search(q: str = "", page: int = 1, _: User = Depends(current_user)):
+        return _librivox(librivox.search, q[:200], max(1, min(page, 500)))
+
+    @app.post("/api/librivox/{item}")
+    def librivox_keep(item: str, _: User = Depends(current_user)):
+        return {"book_id": _librivox(librivox.keep, item)}
 
     @app.get("/api/books/{book_id}/bookmarks")
     def get_bookmarks(book_id: int, user: User = Depends(current_user)):

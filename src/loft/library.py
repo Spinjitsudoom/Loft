@@ -10,7 +10,7 @@ from .config import Config
 from .db import session
 from .flow import READABLE_FLOW
 from .pages import READABLE as PAGE_FORMATS, file_layout, is_arranged
-from .reading import get_progress, in_progress
+from .reading import get_progress, in_progress, listening_place
 from .settings import DEFAULTS, get_settings
 from . import shelves as shelf_store
 from . import loans, ratings, statuses
@@ -189,6 +189,7 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
                 (row["series"], book_id))]
         rating = ratings.summary(con, book_id, user.id if user else None)
         loan = loans.loan_for(con, user.id if user else None, book_id)
+        audio = _audio(con, book_id, user) if row["source"] else False
     return {
         **book_card(row),
         "description": row["description"],
@@ -203,7 +204,22 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
         "status": statuses.get_status(cfg, user.id, book_id)["status"] if user else "unread",
         "rating": rating,
         "loan": loan,
+        "source": row["source"],
+        "audio": audio,   # an audiobook's chapters and your place in it; False for a book to read
     }
+
+
+def _audio(con, book_id: int, user) -> dict:
+    tracks = [{"number": t["number"], "title": t["title"], "seconds": t["seconds"], "url": t["url"],
+               "readers": json.loads(t["readers"] or "[]")}
+              for t in con.execute("SELECT * FROM audio_tracks WHERE book_id = ? ORDER BY number", (book_id,))]
+    place = None
+    if user:
+        row = con.execute("SELECT * FROM progress WHERE user_id = ? AND book_id = ? AND file_id = 0",
+                          (user.id, book_id)).fetchone()
+        if row:
+            place = listening_place(row)
+    return {"seconds": sum(t["seconds"] for t in tracks), "tracks": tracks, "place": place}
 
 
 def readable(fmt: str) -> str | None:
@@ -263,8 +279,11 @@ def merge_books(cfg: Config, into: int, other: int) -> None:
         raise ValueError("Pick two different books to merge")
     with session(cfg.db_path) as con:
         for book_id in (into, other):
-            if not con.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone():
+            row = con.execute("SELECT source FROM books WHERE id = ?", (book_id,)).fetchone()
+            if not row:
                 raise LookupError(book_id)
+            if row["source"]:
+                raise ValueError("An audiobook from LibriVox can’t be merged with another book")
         con.execute("UPDATE book_files SET book_id = ? WHERE book_id = ?", (into, other))
         con.execute("INSERT OR IGNORE INTO shelf_books(shelf_id, book_id, added_at) "
                     "SELECT shelf_id, ?, added_at FROM shelf_books WHERE book_id = ?", (into, other))
