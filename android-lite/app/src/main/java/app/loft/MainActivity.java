@@ -72,13 +72,21 @@ public class MainActivity extends Activity {
 
         if (state != null) web.restoreState(state);
         else openServer();
-        updater = new Updater(this, prefs(), version());
+        updater = new Updater(this);
+        UpdateJob.schedule(this);  // and every 6 hours in the background
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (updater != null) updater.checkIfDue();  // at most once a day
+        updater.inFront(this);
+        updater.checkIfDue();  // at most every 6 hours (some phones seldom run background jobs)
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == Updater.ASK_TO_NOTIFY) updater.permissionAnswered();
     }
 
     private SharedPreferences prefs() {
@@ -146,6 +154,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        updater.inFront(null);
         CookieManager.getInstance().flush();
     }
 

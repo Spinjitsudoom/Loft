@@ -23,7 +23,7 @@ public final class UpdateFiles extends ContentProvider {
 
     private File fileFor(Uri uri) throws FileNotFoundException {
         String name = uri.getLastPathSegment();
-        if (name == null || !name.matches("loft-lite-[0-9.]+\\.apk")) throw new FileNotFoundException();
+        if (name == null || !name.matches("loft-lite-[0-9.]+(-test[0-9]+)?\\.apk")) throw new FileNotFoundException();
         File file = new File(new File(getContext().getCacheDir(), FOLDER), name);
         if (!file.isFile()) throw new FileNotFoundException();
         return file;

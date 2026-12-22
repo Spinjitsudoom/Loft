@@ -14,8 +14,11 @@ BT="$SDK/build-tools/${BUILD_TOOLS:-34.0.0}"
 JAR="$SDK/platforms/android-34/android.jar"
 APP=app/src/main
 OUT=build
-VERSION_CODE="${VERSION_CODE:-10}"
 VERSION_NAME="${VERSION_NAME:-0.2.0}"
+# The version code follows the name: major*10000 + minor*100 + patch (0.2.1 is 201; a test build,
+# 0.2.1-test1, has its release's code).
+IFS=. read -r _MAJOR _MINOR _PATCH <<< "${VERSION_NAME%%-*}"
+VERSION_CODE="${VERSION_CODE:-$((_MAJOR * 10000 + _MINOR * 100 + _PATCH))}"
 
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
 "$BT/aapt2" compile --dir "$APP/res" -o "$OUT/res.zip"
@@ -28,12 +31,16 @@ rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/gen"
 (cd "$OUT/dex" && zip -q -j ../unsigned.apk classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
-KEY="$TOOLS/loft.keystore" # a personal signing key, kept outside the project
+# The signing key: every update must be signed with the same one. LOFT_KEYSTORE and
+# LOFT_KEYSTORE_PASSWORD point at it (the release workflow restores it from a GitHub secret);
+# otherwise it's the personal key kept outside the project, made the first time.
+KEY="${LOFT_KEYSTORE:-$TOOLS/loft.keystore}"
+PASS="${LOFT_KEYSTORE_PASSWORD:-android}"
 if [ ! -f "$KEY" ]; then
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEY" -storepass android -keypass android -alias loft \
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEY" -storepass "$PASS" -keypass "$PASS" -alias loft \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Loft" >/dev/null 2>&1
 fi
-"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --key-pass pass:android --out "$OUT/loft-lite.apk" "$OUT/aligned.apk"
+"$BT/apksigner" sign --ks "$KEY" --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out "$OUT/loft-lite.apk" "$OUT/aligned.apk"
 echo "Built $(pwd)/$OUT/loft-lite.apk"
 
 if [ "${1:-}" = "--install" ]; then
