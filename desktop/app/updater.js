@@ -1,108 +1,119 @@
-// Keeping the app itself up to date, from Loft's releases on GitHub.
+// Keeping the app itself up to date, from Loft's releases on GitHub, without anyone pressing a button.
 //
-// On Windows and as an AppImage on Linux the new version downloads by itself, then the app asks:
-// restart now, or when Loft is closed. macOS only lets apps signed by a paid Apple developer
-// replace themselves, and .deb/.rpm installs belong to the system's package manager, so there it
-// says a new version is out and opens the download page when asked.
-//
-// It looks a little after starting and then once a day; nothing about the library is sent.
+// It looks 15 seconds after starting and then every 6 hours; nothing about the library is sent.
+// - Windows setup, AppImage, .deb (and .rpm): electron-updater downloads the new version quietly
+//   and installs it when Loft is closed (a .deb asks for the password then, as installing a package
+//   does). A notification says it's ready; clicking it restarts into the new version now.
+// - Mac: the app isn't signed with an Apple developer account, so macOS won't let it replace
+//   itself. It downloads the new .dmg for this Mac to Downloads, opens it and says so: drag Loft
+//   into Applications to replace this version. (A file the app downloads itself isn't quarantined
+//   the way a browser download is, so it opens without the "unidentified developer" block.)
 
-const { app, dialog, net, shell } = require("electron");
+const { app, dialog, net, Notification, shell } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+const { EVERY, FIRST, newer, macAsset, kind } = require("./updates-core");
 
-const RELEASES = "https://github.com/Spinjitsudoom/Loft/releases/latest";
 const LATEST = "https://api.github.com/repos/Spinjitsudoom/Loft/releases/latest";
-const DAY = 24 * 60 * 60 * 1000;
 
-const selfUpdating = process.platform === "win32" || (process.platform === "linux" && !!process.env.APPIMAGE);
-
-function parse(v) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "").trim());
-  return m ? m.slice(1).map(Number) : null;
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: true });
+  if (onClick) n.on("click", onClick);
+  n.show();
 }
 
-function newer(candidate, than) {
-  const a = parse(candidate), b = parse(than);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
-  return false;
+function say(win, message, type = "info") {
+  dialog.showMessageBox(win(), { type, message });
 }
 
-/** Start checking. `win()` gives the window to ask in; `settings` reads and writes saved choices. */
-function startUpdates(win, settings) {
+/** Start checking. `win()` gives the window to answer "Check for updates…" in. */
+function startUpdates(win) {
   if (!app.isPackaged) return { checkNow: () => {} };
-  return selfUpdating ? withUpdater(win) : withNotice(win, settings);
+  return kind(process.platform) === "mac" ? onMac(win) : native(win);
 }
 
-function withUpdater(win) {
+/** Windows, AppImage, .deb: electron-updater, from the release's latest*.yml. */
+function native(win) {
   const { autoUpdater } = require("electron-updater");
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = false;  // only once they've said so
-  let asked = null;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = null;
+  let ready = "";
   let manual = false;
 
-  autoUpdater.on("update-downloaded", async (info) => {
-    if (asked === info.version) return;
-    asked = info.version;
-    const { response } = await dialog.showMessageBox(win(), {
-      type: "info",
-      title: "Update ready",
-      message: `Loft ${info.version} is ready to install.`,
-      detail: "It takes a moment, and Loft opens again where you were.",
-      buttons: ["Restart now", "When I close Loft"],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) autoUpdater.quitAndInstall(false, true);
-    else autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("update-downloaded", (info) => {
+    if (manual) say(win, `Loft ${info.version} installs when you close Loft.`);
+    manual = false;
+    if (ready === info.version) return;
+    ready = info.version;
+    notify(`Loft ${info.version} is ready`, "Click to restart Loft and update now, or it updates when you close Loft.",
+      () => setImmediate(() => autoUpdater.quitAndInstall(true, true)));  // quietly, then open Loft again
   });
   autoUpdater.on("update-not-available", () => {
-    if (manual) dialog.showMessageBox(win(), { type: "info", message: `Loft ${app.getVersion()} is the newest version.` });
+    if (manual) say(win, `Loft ${app.getVersion()} is the newest version.`);
     manual = false;
   });
   autoUpdater.on("error", (e) => {
-    if (manual) dialog.showMessageBox(win(), { type: "warning", message: "Loft couldn’t check for a new version.", detail: String(e?.message || e) });
+    if (manual) say(win, "Loft couldn’t check for a new version.", "warning");
     manual = false;
+    console.warn("Update check failed:", e?.message || e);
   });
 
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
-  setTimeout(check, 15_000);
-  setInterval(check, DAY);
-  return { checkNow: () => { manual = true; check(); } };
+  setTimeout(check, FIRST);
+  setInterval(check, EVERY);
+  return {
+    checkNow: () => {
+      if (ready) return say(win, `Loft ${ready} installs when you close Loft.`);
+      manual = true;
+      check();
+    },
+  };
 }
 
-function withNotice(win, settings) {
+/** Mac: download the new .dmg to Downloads and open it, for the person to drag into Applications. */
+function onMac(win) {
+  let busy = false;
+  let done = "";
   async function check(manual = false) {
-    let version = "";
+    if (busy) return;
+    busy = true;
     try {
       const res = await net.fetch(LATEST, { headers: { Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(15_000) });
       const release = res.ok ? await res.json() : null;
-      if (release && !release.draft && !release.prerelease) version = String(release.tag_name || "").replace(/^v/, "");
-    } catch { /* offline: try again tomorrow */ }
-    if (!version) {
-      if (manual) dialog.showMessageBox(win(), { type: "warning", message: "Loft couldn’t check for a new version." });
-      return;
+      if (!release || release.draft || release.prerelease) {
+        if (manual) say(win, "Loft couldn’t check for a new version.", "warning");
+        return;
+      }
+      const latest = String(release.tag_name || "").replace(/^v/, "");
+      if (!newer(latest, app.getVersion())) {
+        if (manual) say(win, `Loft ${app.getVersion()} is the newest version.`);
+        return;
+      }
+      const asset = macAsset(release.assets, process.arch);
+      if (!asset) return;
+      const file = path.join(app.getPath("downloads"), asset.name);
+      if (!fs.existsSync(file)) {
+        const data = await net.fetch(asset.url);
+        if (!data.ok) return;
+        fs.writeFileSync(`${file}.part`, Buffer.from(await data.arrayBuffer()));
+        fs.renameSync(`${file}.part`, file);
+      }
+      if (done === latest && !manual) return;
+      done = latest;
+      const open = () => shell.openPath(file);
+      notify(`Loft ${latest} is downloaded`, "Open it and drag Loft into Applications to replace this version.", open);
+      open();
+    } catch (e) {
+      if (manual) say(win, "Loft couldn’t check for a new version.", "warning");
+      console.warn("Mac update failed:", e?.message || e);
+    } finally {
+      busy = false;
     }
-    if (!newer(version, app.getVersion())) {
-      if (manual) dialog.showMessageBox(win(), { type: "info", message: `Loft ${app.getVersion()} is the newest version.` });
-      return;
-    }
-    if (!manual && settings.read().skippedUpdate === version) return;  // they said Later to this one
-    const { response } = await dialog.showMessageBox(win(), {
-      type: "info",
-      title: "New version",
-      message: `Loft ${version} is out.`,
-      detail: process.platform === "darwin"
-        ? "Download it, then drag it into Applications in place of this one."
-        : "Download it and install it the way you installed this one.",
-      buttons: ["Download", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response === 0) shell.openExternal(RELEASES);
-    else settings.write({ skippedUpdate: version });
   }
-  setTimeout(() => check(), 15_000);
-  setInterval(() => check(), DAY);
+  setTimeout(() => check(), FIRST);
+  setInterval(() => check(), EVERY);
   return { checkNow: () => check(true) };
 }
 
