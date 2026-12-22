@@ -178,6 +178,11 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     app = FastAPI(title="Loft", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.cfg = cfg
     app.state.scanner = scanner
+
+    @app.middleware("http")
+    async def note_use(request: Request, call_next):
+        updates.used(request.method, request.url.path)  # for installing updates while nobody reads
+        return await call_next(request)
     try:
         loans.fill_in(cfg)   # once, on upgrading: the books people are reading are checked out to them
     except Exception:

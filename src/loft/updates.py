@@ -124,6 +124,26 @@ def _staged(version: str) -> Path:
     return stage / asset_name(version) if by_setup() else stage / PROGRAM
 
 
+# ---------- the quiet clock: whether anyone is using Loft ----------
+
+QUIET = 30 * 60                 # this long without use and an update may install itself
+POLLS = frozenset({("GET", "/api/notifications"), ("GET", "/api/ping"),
+                   ("GET", "/api/status"), ("GET", "/api/updates")})  # what an idle open tab keeps asking
+_last_used = time.time()        # a server that has just started counts as just used
+
+
+def used(method: str, path: str, now: float | None = None) -> None:
+    """Note a request; the background polls of a page left open don't count."""
+    global _last_used
+    if (method.upper(), path) not in POLLS:
+        _last_used = time.time() if now is None else now
+
+
+def quiet_for(now: float | None = None) -> float:
+    """Seconds since anyone last used Loft."""
+    return (time.time() if now is None else now) - _last_used
+
+
 # ---------- what's known ----------
 
 def _load(cfg: Config) -> dict:

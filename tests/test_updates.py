@@ -382,3 +382,27 @@ def test_notes_that_dont_make_sense_are_left_out(cfg, release, body):
 def test_a_release_without_notes_still_updates(cfg, release):
     now = updates.check(cfg)
     assert now["ready"] and now["notes"] == []
+
+
+# ---------- the quiet clock: when nobody is using Loft ----------
+
+def test_background_polls_dont_count_as_use():
+    updates.used("GET", "/api/books", now=1000.0)
+    for path in ("/api/notifications", "/api/ping", "/api/status", "/api/updates"):
+        updates.used("GET", path, now=5000.0)
+    assert updates.quiet_for(now=5000.0) == 4000.0
+
+
+def test_anything_else_counts_as_use():
+    updates.used("PUT", "/api/books/3/progress", now=2000.0)
+    assert updates.quiet_for(now=2010.0) == 10.0
+    updates.used("POST", "/api/updates/check", now=2020.0)  # a poll path, but not a GET
+    assert updates.quiet_for(now=2020.0) == 0.0
+
+
+def test_requests_reach_the_quiet_clock(client):
+    updates.used("GET", "/x", now=0.0)
+    client.get("/api/notifications")
+    assert updates.quiet_for() > 1000
+    client.get("/api/library")
+    assert updates.quiet_for() < 60
