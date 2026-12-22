@@ -181,6 +181,8 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             updater.start()
             backups.BackupKeeper(cfg).start()
             covers.SpineFiller(cfg).start()
+            threading.Thread(target=librivox.rearrange_kept, args=(cfg,), name="loft-librivox-order",
+                             daemon=True).start()   # audiobooks kept by 0.2.2rc1/rc2: chapters in order, once
         yield
 
     updater = updates.UpdateChecker(cfg)
@@ -474,6 +476,7 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
         except backups.BackupError as e:
             raise HTTPException(400, str(e))
         covers.SpineFiller(cfg).start()   # a library backed up before 0.2.0 has no spine colours yet
+        threading.Thread(target=librivox.rearrange_kept, args=(cfg,), name="loft-librivox-order", daemon=True).start()
         # Written into the library as restored. The admin is named as they were; linked only when the
         # restored library still has them under the same number.
         same = auth.get_user(cfg, me.id)

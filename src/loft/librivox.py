@@ -41,6 +41,8 @@ MAX_COVER = 10 * 1024 * 1024
 CACHE_FOR = 24 * 3600
 ITEM = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
+REARRANGED = "librivox_chapters_ordered"   # meta: kept recordings put in order (see rearrange_kept)
+SHIFT = 1_000_000                          # chapter numbers moved out of the way while renumbering
 NUMBERED = re.compile(r"^\s*\d+\s*[-–.:]\s*")   # "01 - There is No One Left": the player numbers chapters itself
 ARTICLE = re.compile(r"^(the|a|an)\s+", re.I)
 LANGUAGES = {"eng": "English", "fre": "French", "fra": "French", "ger": "German", "deu": "German", "spa": "Spanish",
@@ -165,12 +167,8 @@ def _fetch_item(cfg: Config, item: str) -> dict:
         raise ValueError("That isn’t a LibriVox recording")
     files = [f for f in files if isinstance(f, dict) and isinstance(f.get("name"), str)] if isinstance(files, list) else []
 
-    def order(f):
-        track = re.match(r"\d+", _one(f.get("track")))
-        return (int(track.group()) if track else 10**6, f["name"])
-
     tracks = []
-    for f in sorted((f for f in files if f.get("format") == MP3), key=order):
+    for f in _in_order([f for f in files if f.get("format") == MP3]):
         # archive.org keeps some titles with their quotes escaped (\'Might I have a Bit of Earth?\')
         title = NUMBERED.sub("", _one(f.get("title")).replace("\\'", "'").replace('\\"', '"')) or f["name"].rsplit(".", 1)[0]
         tracks.append({"title": title[:300], "seconds": _seconds(f.get("length")) or 0.0,
@@ -184,6 +182,75 @@ def _fetch_item(cfg: Config, item: str) -> dict:
     return {"title": _one(meta.get("title"))[:500] or item, "authors": _many(meta.get("creator"))[:20],
             "language": _language(meta.get("language")), "description": html_to_text(description),
             "tracks": tracks, "cover": DOWNLOAD + item + "/" + quote(cover["name"]) if cover else None}
+
+
+def _in_order(files: list[dict]) -> list[dict]:
+    """The chapter files in order: by track number when every file has its own; else by file name, its
+    numbers read as numbers (LibriVox names them dracula_01_stoker…, and archive.org often numbers only
+    a few: Dracula's chapter 26 alone says "26/27")."""
+    numbers = [re.match(r"\d+", _one(f.get("track"))) for f in files]
+    if all(numbers) and len({int(m.group()) for m in numbers}) == len(files):
+        return [f for _, f in sorted(zip((int(m.group()) for m in numbers), files), key=lambda p: p[0])]
+    return sorted(files, key=lambda f: _natural(f["name"]))
+
+
+def _natural(name: str) -> list:
+    """A sort key reading the numbers in a name as numbers: ch_2 before ch_10."""
+    return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", name.casefold()))]
+
+
+def rearrange_kept(cfg: Config) -> None:
+    """Puts in order the chapters of recordings kept before Loft ordered them as _in_order does, once:
+    everyone's place moves with its chapter. Asks archive.org again for each; if it can't be asked
+    (offline, lookups off), it's tried at the next start."""
+    with session(cfg.db_path) as con:
+        if con.execute("SELECT 1 FROM meta WHERE key = ?", (REARRANGED,)).fetchone():
+            return
+        books = [(r["id"], r["source_id"]) for r in con.execute("SELECT id, source_id FROM books WHERE source = 'librivox'")]
+    for book_id, item in books:
+        try:
+            _allowed(cfg)
+            found = _fetch_item(cfg, item)
+        except Exception:
+            return
+        _, readers = _from_librivox(item, found["title"])
+        _reorder(cfg, book_id, [t["url"] for t in found["tracks"]], readers)
+    with session(cfg.db_path) as con:
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, '1')", (REARRANGED,))
+
+
+def _reorder(cfg: Config, book_id: int, urls: list[str], readers: dict[int, list[str]]) -> None:
+    """Numbers a kept recording's chapters in the order of these files, moves places with them, and gives
+    each chapter its readers by its right number (when LibriVox could say)."""
+    rank = {u: i for i, u in enumerate(urls)}
+    with session(cfg.db_path) as con:
+        rows = con.execute("SELECT number, url, seconds FROM audio_tracks WHERE book_id = ? ORDER BY number",
+                           (book_id,)).fetchall()
+        ordered = sorted(rows, key=lambda r: (rank.get(r["url"], len(urls)), r["number"]))
+        moved = {r["number"]: n for n, r in enumerate(ordered)}
+        if all(old == new for old, new in moved.items()):
+            return
+        con.execute("UPDATE audio_tracks SET number = number + ? WHERE book_id = ?", (SHIFT, book_id))
+        for old, new in moved.items():
+            con.execute("UPDATE audio_tracks SET number = ? WHERE book_id = ? AND number = ?", (new, book_id, old + SHIFT))
+            if readers:
+                con.execute("UPDATE audio_tracks SET readers = ? WHERE book_id = ? AND number = ?",
+                            (json.dumps(readers.get(new + 1, [])), book_id, new))
+        lengths = [r["seconds"] for r in ordered]
+        total = sum(lengths) or 1.0
+        for p in con.execute("SELECT user_id, page, locator FROM progress WHERE book_id = ? AND file_id = 0",
+                             (book_id,)).fetchall():
+            try:
+                spot = json.loads(p["locator"] or "{}")
+                spot = spot if isinstance(spot, dict) else {}
+            except ValueError:
+                spot = {}
+            new = moved.get(int(spot.get("track", p["page"])), p["page"])
+            spot["track"] = new
+            at = float(spot.get("seconds") or 0)
+            con.execute("UPDATE progress SET page = ?, locator = ?, position = ? WHERE user_id = ? AND book_id = ? "
+                        "AND file_id = 0", (new, json.dumps(spot), min(1.0, (sum(lengths[:new]) + at) / total),
+                                            p["user_id"], book_id))
 
 
 def _from_librivox(item: str, title: str) -> tuple[str, dict[int, list[str]]]:

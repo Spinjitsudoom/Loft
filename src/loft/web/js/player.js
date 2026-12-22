@@ -22,6 +22,7 @@ let speed = 1;
 let sleep = null;                 // a time (ms) to stop at, or "chapter" for the end of this one
 let sleepChoice = "off";          // what was chosen: "15", "30", "60", "chapter" or "off"
 let pendingSeek = null;
+let dragging = null;              // the slider being dragged: left where the finger is until let go
 let lastSave = 0;
 let failed = "";
 let inFlight = Promise.resolve();  // the last save, so a Resume right after a pause reads it back
@@ -300,12 +301,17 @@ function render() {
   document.body.classList.add("has-player");
   root.onclick = clicked;
   root.querySelectorAll("[data-scrub]").forEach((r) => {
+    r.addEventListener("pointerdown", () => { dragging = r; });
+    const letGo = () => { if (dragging === r) { dragging = null; draw(); } };
+    r.addEventListener("pointerup", letGo);
+    r.addEventListener("pointercancel", letGo);
+    r.addEventListener("blur", letGo);
     r.addEventListener("input", () => {
       if (pendingSeek !== null) pendingSeek = Number(r.value); else audio.currentTime = Number(r.value);
       keep.change();
       draw();
     });
-    r.addEventListener("change", () => save());
+    r.addEventListener("change", () => { letGo(); save(); });
   });
   draw(true);
 }
@@ -323,8 +329,8 @@ function draw(full = false) {
   root.querySelectorAll("[data-chapter-label]").forEach((el) => (el.textContent = `${t.number + 1}. ${t.title}`));
   root.querySelectorAll("[data-scrub]").forEach((r) => {
     r.max = String(Math.max(1, Math.floor(length)));
-    if (document.activeElement !== r) r.value = String(Math.floor(at));
-    r.style.setProperty("--fill", `${length ? (at / length) * 100 : 0}%`);
+    if (dragging !== r) r.value = String(Math.floor(at));
+    r.style.setProperty("--f", String(length ? Math.min(1, at / length) : 0));
   });
   root.querySelectorAll("[data-t-now]").forEach((el) => (el.textContent = clock(at)));
   root.querySelectorAll("[data-t-left]").forEach((el) => (el.textContent = `−${clock((length - at) / speed)}`));

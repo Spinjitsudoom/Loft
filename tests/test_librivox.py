@@ -246,3 +246,81 @@ def test_search_words_are_never_query_operators(cfg, net):
     words = q.split("collection:librivoxaudio AND ", 1)[1]
     assert "(title:and OR creator:and)" in words and "(title:not OR creator:not)" in words
     assert " NOT " not in words and "(AND" not in words and ":AND" not in words
+
+
+def dracula(n=4, numbered=(3,)):
+    """archive.org's Dracula: chapter 26 alone has a track number ("26/27")."""
+    return item([{"name": f"dracula_{i:02d}_stoker_64kb.mp3", "format": "64Kbps MP3", "title": f"Chapter {i:02d}",
+                  "length": "30:00", **({"track": f"{i}/{n}"} if i in numbered else {})} for i in range(1, n + 1)])
+
+
+def _titles(cfg, bid):
+    with session(cfg.db_path) as con:
+        return [r[0] for r in con.execute("SELECT title FROM audio_tracks WHERE book_id = ? ORDER BY number", (bid,))]
+
+
+def test_item_with_some_track_numbers_goes_by_file_names(cfg, net):
+    answers, _ = net
+    answers["https://archive.org/metadata/secret_garden_librivox"] = dracula()
+    bid = librivox.keep(cfg, "secret_garden_librivox")
+    assert _titles(cfg, bid) == ["Chapter 01", "Chapter 02", "Chapter 03", "Chapter 04"]
+
+
+def test_item_file_names_in_number_order(cfg, net):
+    """ch_2 before ch_10, though "ch_10" < "ch_2" as text."""
+    answers, _ = net
+    answers["https://archive.org/metadata/secret_garden_librivox"] = item(
+        [{"name": f"ch_{i}_64kb.mp3", "format": "64Kbps MP3", "title": f"Part {i}", "length": "60"} for i in (10, 2, 1)])
+    assert _titles(cfg, librivox.keep(cfg, "secret_garden_librivox")) == ["Part 1", "Part 2", "Part 10"]
+
+
+def test_item_with_every_track_number_goes_by_them(cfg, net):
+    answers, _ = net
+    answers["https://archive.org/metadata/secret_garden_librivox"] = item(
+        [{"name": "b.mp3", "format": "64Kbps MP3", "title": "First", "track": "1", "length": "60"},
+         {"name": "a.mp3", "format": "64Kbps MP3", "title": "Second", "track": "02/2", "length": "60"}])
+    assert _titles(cfg, librivox.keep(cfg, "secret_garden_librivox")) == ["First", "Second"]
+
+
+def test_kept_recording_rearranged_with_places_on_their_chapters(cfg, net, client):
+    """Kept before the fix: Dracula's chapter 3 came first. Rearranged, and a place in it stays in it."""
+    answers, _ = net
+    answers["https://archive.org/metadata/secret_garden_librivox"] = dracula()
+    bid = librivox.keep(cfg, "secret_garden_librivox")
+    with session(cfg.db_path) as con:   # as 0.2.2rc1 kept it
+        con.execute("UPDATE audio_tracks SET number = number + 100 WHERE book_id = ?", (bid,))
+        for new, old in enumerate((102, 100, 101, 103)):
+            con.execute("UPDATE audio_tracks SET number = ? WHERE book_id = ? AND number = ?", (new, bid, old))
+        con.execute("UPDATE audio_tracks SET readers = '[]' WHERE book_id = ?", (bid,))   # given by the wrong places
+        con.execute("UPDATE audio_tracks SET readers = ? WHERE book_id = ? AND number = 1", (json.dumps(["Kara"]), bid))
+    assert _titles(cfg, bid)[0] == "Chapter 03"
+    client.put(f"/api/books/{bid}/listening", json={"track": 0, "seconds": 600})   # in chapter 3
+    librivox.rearrange_kept(cfg)
+    assert _titles(cfg, bid) == ["Chapter 01", "Chapter 02", "Chapter 03", "Chapter 04"]
+    with session(cfg.db_path) as con:   # each chapter's readers from LibriVox again, by its right number
+        readers = [json.loads(r[0]) for r in con.execute(
+            "SELECT readers FROM audio_tracks WHERE book_id = ? ORDER BY number", (bid,))]
+    assert readers == [["Karen Savage"], ["Karen Savage", "Kara"], [], []]
+    place = client.get(f"/api/books/{bid}").json()["audio"]["place"]
+    assert place["track"] == 2 and place["seconds"] == 600
+    assert client.get(f"/api/books/{bid}").json()["progress"]["position"] == pytest.approx((2 * 1800 + 600) / 7200)
+    # done once: no more asking archive.org on later starts
+    _, asked = net
+    asked.clear()
+    librivox.rearrange_kept(cfg)
+    assert not [u for u in asked if "metadata" in u]
+
+
+def test_rearranging_waits_for_archive_org(cfg, net):
+    """archive.org unreachable: nothing changes, and it's tried again next time."""
+    answers, _ = net
+    answers["https://archive.org/metadata/secret_garden_librivox"] = dracula()
+    bid = librivox.keep(cfg, "secret_garden_librivox")
+    answers["https://archive.org/metadata/secret_garden_librivox"] = OSError("offline")
+    librivox.rearrange_kept(cfg)
+    answers["https://archive.org/metadata/secret_garden_librivox"] = dracula()
+    _, asked = net
+    asked.clear()
+    librivox.rearrange_kept(cfg)
+    assert [u for u in asked if "metadata" in u]
+    assert _titles(cfg, bid)[0] == "Chapter 01"
