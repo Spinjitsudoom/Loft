@@ -202,7 +202,11 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          # Without the secrets (a fork), build.sh signs with a throwaway key made here.
+          # A release must be signed with the release key, or no installed copy could take it.
+          if [ -z "$KEYSTORE" ] && [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REPOSITORY}" = "Spinjitsudoom/Loft" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 isn't set, so Loft Lite can't be signed with the release key"; exit 1
+          fi
+          # Without the secrets (a trial run, a fork), build.sh signs with a throwaway key made here.
           echo "LOFT_KEYSTORE=$RUNNER_TEMP/loft.keystore" >> "$GITHUB_ENV"
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/loft.keystore"

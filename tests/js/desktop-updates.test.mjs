@@ -32,3 +32,10 @@ test("which way each system updates", () => {
   assert.equal(core.kind("linux"), "native");
   assert.equal(core.kind("darwin"), "mac");
 });
+
+test("a Mac opens each new .dmg once, not on every start", () => {
+  assert.ok(core.macShouldOpen("0.2.1", undefined, false));
+  assert.ok(!core.macShouldOpen("0.2.1", "0.2.1", false));   // opened already, on an earlier start
+  assert.ok(core.macShouldOpen("0.2.1", "0.2.1", true));     // Check for updates… asks again
+  assert.ok(core.macShouldOpen("0.2.2", "0.2.1", false));
+});

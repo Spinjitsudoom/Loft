@@ -181,7 +181,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     buildMenu();
     createWindow();
-    updates = startUpdates(() => win);
+    updates = startUpdates(() => win, { read: readSettings, write: writeSettings });
   });
   app.on("window-all-closed", () => app.quit());
   // Keep the sign-in (and the rest of the cookie jar) on disk, however the app is closed:

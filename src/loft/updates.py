@@ -149,13 +149,15 @@ def _staged(version: str) -> Path:
 QUIET = 30 * 60                 # this long without use and an update may install itself
 POLLS = frozenset({("GET", "/api/notifications"), ("GET", "/api/ping"),
                    ("GET", "/api/status"), ("GET", "/api/updates")})  # what an idle open tab keeps asking
+BOOK_PAGE_POLL = re.compile(r"^/api/books/\d+/discussion$")  # a book page left open asks every 10 s
 _last_used = time.time()        # a server that has just started counts as just used
 
 
 def used(method: str, path: str, now: float | None = None) -> None:
     """Note a request; the background polls of a page left open don't count."""
     global _last_used
-    if (method.upper(), path) not in POLLS:
+    method = method.upper()
+    if (method, path) not in POLLS and not (method == "GET" and BOOK_PAGE_POLL.match(path)):
         _last_used = time.time() if now is None else now
 
 
@@ -425,26 +427,49 @@ def install(cfg: Config, by=None) -> str:
 
 def _update_git(version: str, installed=lambda: None, restart=None) -> None:
     """A source copy: pull the new code (only when it has no changes of its own), bring the Python
-    environment up to date, and restart as the same process. Raises ValueError, leaving Loft as it
-    was, when it can't."""
+    environment up to date, and restart as the same process. When it can't, raises ValueError with
+    the copy as it was (a pull whose packages couldn't be installed is undone) and Loft running on."""
+    quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # never wait for a password nobody will type
+
     def git(*args: str) -> str:
-        out = subprocess.run(["git", "-C", str(SOURCE), *args], capture_output=True, text=True, timeout=120)
+        try:
+            out = subprocess.run(["git", "-C", str(SOURCE), *args], capture_output=True, text=True,
+                                 timeout=120, stdin=subprocess.DEVNULL, env=quiet)
+        except subprocess.TimeoutExpired:
+            raise ValueError(f"git {args[0]} took too long") from None
         if out.returncode != 0:
             raise ValueError(f"git {args[0]} failed: {(out.stderr or out.stdout).strip()[:300]}")
         return out.stdout
+
     if git("status", "--porcelain", "--untracked-files=no").strip():
         raise ValueError("This copy has changes of its own, so it isn’t updated. Commit or undo them first.")
+    before = git("rev-parse", "HEAD").strip()
     git("pull", "--ff-only")
-    uv = shutil.which("uv")
-    if uv:
-        env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_LINK_MODE": "copy"}
-        out = subprocess.run([uv, "sync", "--frozen", "--no-dev"], cwd=str(SOURCE), env=env,
-                             capture_output=True, text=True, timeout=600)
-        if out.returncode != 0:
-            log.warning("uv sync after pulling Loft %s failed: %s", version, (out.stderr or "").strip()[:300])
+    if git("rev-parse", "HEAD").strip() == before:
+        raise ValueError(f"This copy’s branch doesn’t have Loft {version} yet, so nothing changed.")
+    try:
+        _sync_packages()
+    except ValueError:
+        git("reset", "--keep", before)   # back to the code that matches the packages
+        raise
     log.warning("Pulled Loft %s; restarting", version)
     installed()
     (restart or _restart_in_place)()
+
+
+def _sync_packages() -> None:
+    """Bring the running Python environment up to date with the pulled uv.lock."""
+    uv = shutil.which("uv")
+    if not uv:
+        raise ValueError("Loft couldn’t update its Python packages: uv isn’t on this server’s PATH.")
+    env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_LINK_MODE": "copy"}
+    try:
+        out = subprocess.run([uv, "sync", "--frozen", "--no-dev"], cwd=str(SOURCE), env=env,
+                             capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Loft couldn’t update its Python packages: uv sync took too long.") from None
+    if out.returncode != 0:
+        raise ValueError(f"Loft couldn’t update its Python packages: {(out.stderr or out.stdout).strip()[:300]}")
 
 
 def _restart_in_place() -> None:

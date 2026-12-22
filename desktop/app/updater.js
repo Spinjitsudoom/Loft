@@ -12,7 +12,7 @@
 const { app, dialog, net, Notification, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
-const { EVERY, FIRST, newer, macAsset, kind } = require("./updates-core");
+const { EVERY, FIRST, newer, macAsset, kind, macShouldOpen } = require("./updates-core");
 
 const LATEST = "https://api.github.com/repos/Spinjitsudoom/Loft/releases/latest";
 
@@ -27,10 +27,11 @@ function say(win, message, type = "info") {
   dialog.showMessageBox(win(), { type, message });
 }
 
-/** Start checking. `win()` gives the window to answer "Check for updates…" in. */
-function startUpdates(win) {
+/** Start checking. `win()` gives the window to answer "Check for updates…" in; `settings` reads and
+ *  writes saved choices (the Mac remembers which .dmg it already opened). */
+function startUpdates(win, settings) {
   if (!app.isPackaged) return { checkNow: () => {} };
-  return kind(process.platform) === "mac" ? onMac(win) : native(win);
+  return kind(process.platform) === "mac" ? onMac(win, settings) : native(win);
 }
 
 /** Windows, AppImage, .deb: electron-updater, from the release's latest*.yml. */
@@ -73,9 +74,8 @@ function native(win) {
 }
 
 /** Mac: download the new .dmg to Downloads and open it, for the person to drag into Applications. */
-function onMac(win) {
+function onMac(win, settings) {
   let busy = false;
-  let done = "";
   async function check(manual = false) {
     if (busy) return;
     busy = true;
@@ -100,8 +100,8 @@ function onMac(win) {
         fs.writeFileSync(`${file}.part`, Buffer.from(await data.arrayBuffer()));
         fs.renameSync(`${file}.part`, file);
       }
-      if (done === latest && !manual) return;
-      done = latest;
+      if (!macShouldOpen(latest, settings.read().openedUpdate, manual)) return;
+      settings.write({ openedUpdate: latest });
       const open = () => shell.openPath(file);
       notify(`Loft ${latest} is downloaded`, "Open it and drag Loft into Applications to replace this version.", open);
       open();

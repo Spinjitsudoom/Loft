@@ -30,4 +30,9 @@ function kind(platform) {
   return platform === "darwin" ? "mac" : "native";
 }
 
-module.exports = { EVERY, FIRST, newer, macAsset, kind };
+/** Whether to open (and announce) the downloaded .dmg: once per version, or when asked. */
+function macShouldOpen(latest, opened, manual) {
+  return manual || latest !== opened;
+}
+
+module.exports = { EVERY, FIRST, newer, macAsset, kind, macShouldOpen };

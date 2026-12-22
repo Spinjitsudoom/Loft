@@ -45,3 +45,10 @@ def test_setup_uv_is_pinned_to_a_full_version():
 
 def test_the_apk_is_no_longer_attached_by_hand():
     assert not (ROOT / "packaging" / "attach-apk.sh").exists()
+
+
+def test_a_tag_without_the_signing_key_stops_the_release():
+    """A Loft Lite signed with a throwaway key would be offered to every phone, and refused by all."""
+    a = job("android")
+    guard = re.search(r'if \[ -z "\$KEYSTORE" \] && \[ "\$\{GITHUB_REF_TYPE\}" = "tag" \].*?exit 1', a, re.S)
+    assert guard, "the android job must fail a tag build when ANDROID_KEYSTORE_BASE64 is empty"

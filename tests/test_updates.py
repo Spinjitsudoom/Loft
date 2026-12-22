@@ -535,7 +535,9 @@ def test_leftovers_of_a_test_build_update_are_cleared(cfg, windows_setup_install
 class GitCopy:
     def __init__(self):
         self.calls, self.downloads = [], []
-        self.status, self.pull_code, self.restarted = "", 0, False
+        self.status, self.pull_code, self.sync_code, self.restarted = "", 0, 0, False
+        self.heads = ["aaa\n", "bbb\n"]   # HEAD before and after pulling
+        self.sync_timeout = False
 
 
 @pytest.fixture
@@ -553,8 +555,14 @@ def git_copy(release, monkeypatch, tmp_path):
         copy.calls.append(list(args))
         if args[3:4] == ["status"]:
             return sp.CompletedProcess(args, 0, copy.status, "")
+        if args[3:4] == ["rev-parse"]:
+            return sp.CompletedProcess(args, 0, copy.heads.pop(0) if len(copy.heads) > 1 else copy.heads[0], "")
         if args[3:4] == ["pull"]:
             return sp.CompletedProcess(args, copy.pull_code, "", "not possible to fast-forward" if copy.pull_code else "")
+        if args[1:2] == ["sync"]:
+            if copy.sync_timeout:
+                raise sp.TimeoutExpired(args, 600)
+            return sp.CompletedProcess(args, copy.sync_code, "", "no wheel for that" if copy.sync_code else "")
         return sp.CompletedProcess(args, 0, "", "")
     monkeypatch.setattr(updates.subprocess, "run", run)
     monkeypatch.setattr(updates, "_download", lambda url, to: copy.downloads.append(url))
@@ -572,9 +580,10 @@ def test_a_source_copy_is_told_and_offered_update(cfg, release, git_copy):
 def test_update_pulls_syncs_and_restarts(cfg, release, git_copy):
     updates.check(cfg)
     updates._update_git("0.1.2")
-    git = ["git", "-C", str(updates.SOURCE)]
-    assert [c[:3] for c in git_copy.calls] == [git, git, [git_copy.uv, "sync", "--frozen"]]
-    assert git_copy.calls[1][3:] == ["pull", "--ff-only"]
+    steps = [c[3] if c[0] == "git" else c[1] for c in git_copy.calls]
+    assert steps == ["status", "rev-parse", "pull", "rev-parse", "sync"]
+    assert all(c[:3] == ["git", "-C", str(updates.SOURCE)] for c in git_copy.calls if c[0] == "git")
+    assert git_copy.calls[2][3:] == ["pull", "--ff-only"]
     assert git_copy.restarted
 
 
@@ -614,3 +623,43 @@ def test_a_source_copy_asks_the_admin_to_update(cfg, release, git_copy):
     auth.create_user(cfg, "ann", "correct horse battery", admin=True)
     updates.check(cfg)
     assert admin_notes(cfg) == ["Loft 0.1.2 is out: update this copy in Library settings"]
+
+
+def rolled_back(copy):
+    return any(c[3:] == ["reset", "--keep", "aaa"] for c in copy.calls if c[0] == "git")
+
+
+def test_a_failed_sync_puts_the_old_code_back_and_doesnt_restart(cfg, release, git_copy):
+    git_copy.sync_code = 1
+    with pytest.raises(ValueError, match="Python packages"):
+        updates._update_git("0.1.2")
+    assert rolled_back(git_copy) and not git_copy.restarted
+
+
+def test_a_sync_that_takes_too_long_puts_the_old_code_back(cfg, release, git_copy):
+    git_copy.sync_timeout = True
+    with pytest.raises(ValueError, match="Python packages"):
+        updates._update_git("0.1.2")
+    assert rolled_back(git_copy) and not git_copy.restarted
+
+
+def test_without_uv_the_old_code_stays(cfg, release, git_copy, monkeypatch):
+    monkeypatch.setattr(updates.shutil, "which", lambda name: None if name == "uv" else f"/usr/bin/{name}")
+    with pytest.raises(ValueError, match="uv"):
+        updates._update_git("0.1.2")
+    assert rolled_back(git_copy) and not git_copy.restarted
+
+
+def test_a_pull_that_brings_nothing_says_so(cfg, release, git_copy):
+    git_copy.heads = ["aaa\n", "aaa\n"]
+    with pytest.raises(ValueError, match="doesn’t have Loft 0.1.2 yet"):
+        updates._update_git("0.1.2")
+    assert not git_copy.restarted
+
+
+def test_an_open_book_page_isnt_use():
+    updates.used("GET", "/api/books", now=1000.0)
+    updates.used("GET", "/api/books/12/discussion", now=5000.0)   # polled every 10 s while a book page is open
+    assert updates.quiet_for(now=5000.0) == 4000.0
+    updates.used("POST", "/api/books/12/discussion", now=6000.0)  # writing a comment is use
+    assert updates.quiet_for(now=6000.0) == 0.0
