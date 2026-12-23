@@ -391,7 +391,9 @@ class Scanner:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         from .autofill import AutoFiller
+        from .coverfinder import CoverFinder
         self.filler = AutoFiller(cfg)
+        self.finder = CoverFinder(cfg, busy=lambda: self.filler.running)   # after autofill: it may bring covers
 
     def start(self) -> None:
         if self._thread is None:
@@ -409,6 +411,7 @@ class Scanner:
                 from .check import check_files
                 check_files(self.cfg)
                 self.filler.trigger()
+                self.finder.trigger()
                 prune_page_cache(self.cfg)
                 from .uploads import prune_drafts
                 prune_drafts(self.cfg)

@@ -66,9 +66,11 @@ def make_pdf():
 @pytest.fixture
 def make_epub():
     def make(path: Path, *, title, author, cover: bytes | None = None, series=None, series_index=None,
-             description=None) -> Path:
+             description=None, isbn=None) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         meta = [f"<dc:title>{title}</dc:title>", f"<dc:creator>{author}</dc:creator>", "<dc:language>en</dc:language>"]
+        if isbn:
+            meta.append(f"<dc:identifier>urn:isbn:{isbn}</dc:identifier>")
         if description:
             meta.append(f"<dc:description>{html.escape(description)}</dc:description>")
         if series:

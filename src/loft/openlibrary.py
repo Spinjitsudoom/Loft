@@ -133,6 +133,24 @@ def description(cfg: Config, key: str) -> str:
     return _paragraphs(value)
 
 
+COVER_BY_ISBN = "https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false"
+
+
+def cover_by_isbn(cfg: Config, isbn: str) -> bytes | None:
+    """The cover Open Library has for this ISBN, or None if it has none. Open Library allows 100 of
+    these every 5 minutes from one server, so callers space them out."""
+    isbn = normal_isbn(isbn)
+    if len(isbn) not in (10, 13):
+        return None
+    _allowed(cfg)
+    try:
+        return _get(COVER_BY_ISBN.format(isbn=isbn), MAX_COVER)
+    except Exception as e:
+        if getattr(e, "code", None) == 404:
+            return None
+        raise LookupFailed(FAILED) from e
+
+
 def fetch_cover(cfg: Config, url: str) -> bytes:
     parsed = urlparse(url or "")
     folder = COVER_HOSTS.get(parsed.hostname or "")
