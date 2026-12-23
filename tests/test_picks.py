@@ -72,3 +72,22 @@ def test_the_pick_is_a_home_row(cfg, etta, add):
     add("Fresh")
     row = next(r for r in library.home(cfg, etta)["rows"] if r["kind"] == "pick")
     assert row["title"] == "From your shelves today" and row["picks"][0]["title"] == "Fresh"
+
+
+def test_the_pick_holds_all_day_while_the_library_changes(cfg, etta, add):
+    """Review: a book added, another book started or shelved mustn't reshuffle today's pick."""
+    ids = [add(f"Book {i}") for i in range(30)]
+    for day in range(1, 11):
+        today = f"2026-11-{day:02}"
+        first = daily(cfg, etta.id, today)[0]["id"]
+        new = add(f"New on {today}")
+        assert daily(cfg, etta.id, today)[0]["id"] in (first, new), today   # only a new book can outrank it
+        other = next(b for b in ids if b != first)
+        reading.save_progress(cfg, etta.id, other, file_id=_file(cfg, other), page=1, pages=10)
+        ids.remove(other)
+        assert daily(cfg, etta.id, today)[0]["id"] in (first, new), today
+    before = [p["id"] for p in daily(cfg, etta.id)]
+    shelved = before[3]
+    shelves.add(cfg, etta.id, shelves.create(cfg, etta.id, "Later")["id"], shelved)
+    after = [p["id"] for p in daily(cfg, etta.id) if p["id"] != shelved]
+    assert after[:5] == [b for b in before if b != shelved][:5]   # the rest of the library keeps its order

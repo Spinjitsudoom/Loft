@@ -4,7 +4,7 @@ anything in the library."""
 
 from __future__ import annotations
 
-import random
+import hashlib
 
 from . import statuses
 
@@ -21,7 +21,11 @@ def daily(con, user_id: int, today: str, limit: int = 12) -> list[dict]:
     def fresh(bid: int) -> bool:
         return bid not in started and (mine.get(bid) or (None,))[0] in NOT_STARTED
 
-    rng = random.Random(f"{user_id}:{today}")
+    def rank(candidate: tuple[int, str]) -> bytes:
+        """The same for a book all day, whatever else comes or goes: the pick only changes if it stops
+        being a candidate, or a new book happens to rank above it."""
+        return hashlib.sha256(f"{user_id}:{today}:{candidate[0]}".encode()).digest()
+
     groups: list[list[tuple[int, str]]] = []
 
     # 1. On their own shelves: Want to read wins, else the first of their shelves by name.
@@ -52,8 +56,7 @@ def daily(con, user_id: int, today: str, limit: int = 12) -> list[dict]:
     chosen: list[tuple[int, str]] = []
     seen: set[int] = set()
     for group in groups:
-        rng.shuffle(group)
-        for bid, reason in group:
+        for bid, reason in sorted(group, key=rank):
             if bid not in seen and len(chosen) < limit:
                 seen.add(bid)
                 chosen.append((bid, reason))

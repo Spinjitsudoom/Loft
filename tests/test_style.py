@@ -16,3 +16,8 @@ def test_the_players_slider_has_no_text_box_padding_or_border():
     body = rule('input[type="range"][data-scrub]')
     assert re.search(r"padding:\s*0\s*;", body)
     assert re.search(r"border:\s*0\s*;", body)
+
+
+def test_tile_rows_wrap_on_wide_screens():
+    """Review: series and shelf tiles cut off at laptop widths, with no mouse way to scroll to them."""
+    assert re.search(r"flex-wrap:\s*wrap", rule(".tile-row"))
