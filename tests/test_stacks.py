@@ -106,10 +106,11 @@ def test_filters_and_counts(cfg, shelves):
         browse.stacks(cfg, admin, by="shoe size")
 
 
-def test_each_book_knows_its_size_for_its_spine(cfg, shelves):
+def test_each_stacks_book_carries_what_its_pull_out_shows(cfg, shelves):
     admin = auth.create_user(cfg, "ann", "annannann", admin=True)
     book = browse.stacks(cfg, admin, by="series")["cases"][0]["books"][0]
-    assert {"id", "title", "color", "has_cover", "size", "pages", "section", "progress"} <= set(book)
+    assert {"id", "title", "authors", "series", "series_index", "color", "has_cover", "section", "progress"} <= set(book)
+    assert not {"size", "pages", "spine"} & set(book)
 
 
 def test_stacks_route(client, add):

@@ -22,7 +22,7 @@ from urllib.parse import quote, urlencode
 
 from .calibre import html_to_text
 from .config import Config
-from .covers import spine_colours, store_cover
+from .covers import store_cover
 from .db import session
 from .openlibrary import USER_AGENT, LookupFailed, _allowed
 from .scanner import sort_title
@@ -303,10 +303,9 @@ def keep(cfg: Config, item: str) -> int:
     if found["cover"]:
         try:
             colour = store_cover(cfg, book_id, _get(found["cover"], MAX_COVER))
-            spine = spine_colours(cfg, book_id)
             with session(cfg.db_path) as con:
-                con.execute("UPDATE books SET has_cover = 1, cover_color = ?, spine_colors = ?, updated_at = ? "
-                            "WHERE id = ?", (colour, spine, time.time(), book_id))
+                con.execute("UPDATE books SET has_cover = 1, cover_color = ?, updated_at = ? "
+                            "WHERE id = ?", (colour, time.time(), book_id))
         except Exception:
             pass   # the book is kept without a cover; Loft draws one from its title
     return book_id

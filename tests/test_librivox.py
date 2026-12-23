@@ -159,7 +159,7 @@ def test_keep_stores_book_tracks_cover_readers(cfg, net):
     assert (row["source"], row["source_id"]) == ("librivox", "secret_garden_librivox")
     assert row["title_from_name"] == 0 and row["language"] == "English"
     assert row["description"] == "Mary Lennox, a spoiled orphan."
-    assert row["has_cover"] == 1 and row["spine_colors"]
+    assert row["has_cover"] == 1
     assert (cfg.cover_dir / f"{bid}-240.jpg").exists()
     assert readers == [["Karen Savage"], ["Karen Savage", "Kara"], []]
 

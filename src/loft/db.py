@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS books (
     tags         TEXT NOT NULL DEFAULT '[]',   -- JSON list
     calibre_id   INTEGER,
     cover_color  TEXT,
-    spine_colors TEXT,                         -- "#base #accent" from the stored cover, for the stacks' spines
+    spine_colors TEXT,                         -- unused since 0.2.2 (the stacks had spines); kept, never read
     has_cover    INTEGER NOT NULL DEFAULT 0,
     added_at     REAL NOT NULL,
     updated_at   REAL NOT NULL,
