@@ -24,7 +24,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, fixedpage, loans, ratings, updates
+from . import activity, autofill, backups, fixedpage, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -427,6 +427,10 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     def activity_log(before: int | None = None, user: int | None = None, group: str | None = None,
                      _: User = Depends(admin_user)):
         return {**activity.listing(cfg, before=before, user_id=user, group=group), "out_now": loans.out_now(cfg)}
+
+    @app.get("/api/overview")
+    def overview_figures(_: User = Depends(admin_user)):
+        return overview.figures(cfg)
 
     # ---------- updates ----------
 
