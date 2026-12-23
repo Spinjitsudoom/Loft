@@ -1300,6 +1300,7 @@ body.in-reader.has-player { padding-bottom: 0; }
 .player-scrub .t:first-child { text-align: right; }
 input[type="range"][data-scrub] {
   -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; margin: 0;
+  padding: 0; border: 0; /* not a text box's: the head travels the content box, the fill the whole */
   /* the brass runs to the head's centre: the head (13px) travels 100% - 13px of the width */
   background: linear-gradient(90deg, var(--brass) calc(6.5px + (100% - 13px) * var(--f, 0)), #3a2f27 0);
 }
