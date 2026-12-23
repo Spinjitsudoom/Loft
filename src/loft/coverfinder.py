@@ -23,12 +23,14 @@ from .autofill import is_sure
 from .config import Config
 from .db import session
 from .filemeta import read_file_meta
+from .libsettings import get_library
 from .library import LIBRARY
 from .titles import search_title
 
 log = logging.getLogger(__name__)
 
 RETRY = 30 * 24 * 3600      # a book not found is asked about again after this long
+GIVE_UP = 3                 # passes stopped at one book before it's set aside like a book not found
 PAUSE = 4.0                 # seconds between books: under Open Library's 100 ISBN covers per 5 minutes
 WITH_ISBN = ("epub", "mobi", "azw", "azw3")
 
@@ -38,13 +40,18 @@ class Stop(Exception):
 
 
 def wanting(cfg: Config, now: float | None = None) -> list[int]:
-    """Books, oldest first, that have no cover and that the finder may look for one for."""
+    """Books that have no cover and that the finder may look for one for: oldest first, and any that
+    Open Library has failed on after the rest. Books waiting for autofill are left to it while it's on."""
     now = time.time() if now is None else now
+    settings = get_library(cfg)
+    autofill_on = settings["online_lookups"] and settings["auto_lookup"]
+    waiting = "AND id NOT IN (SELECT book_id FROM autofill WHERE state = 'waiting') " if autofill_on else ""
     with session(cfg.db_path) as con:
         rows = con.execute(
-            f"SELECT id, locked FROM books WHERE {LIBRARY} AND has_cover = 0 "
-            "AND id NOT IN (SELECT book_id FROM autofill WHERE state = 'waiting') "
-            "AND id NOT IN (SELECT book_id FROM cover_search WHERE tried_at > ?) ORDER BY id",
+            f"SELECT id, locked FROM books WHERE {LIBRARY} AND has_cover = 0 {waiting}"
+            "AND id NOT IN (SELECT book_id FROM cover_search WHERE tried_at > ?) "
+            "ORDER BY (SELECT fails FROM cover_search WHERE book_id = books.id) IS NOT NULL, "
+            "(SELECT fails FROM cover_search WHERE book_id = books.id), id",
             (now - RETRY,)).fetchall()
     return [r["id"] for r in rows if "cover" not in json.loads(r["locked"] or "[]")]
 
@@ -121,22 +128,40 @@ def _store(cfg: Config, book_id: int, image: bytes) -> bool:
     return True
 
 
+def _failed(cfg: Config, book_id: int) -> None:
+    """Open Library failed on this book: it goes after the others next time, and after GIVE_UP such
+    passes it's set aside as not found, so one book that always fails can't hold up the rest."""
+    with session(cfg.db_path) as con:
+        if con.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone() is None:
+            return
+        con.execute("INSERT INTO cover_search(book_id, tried_at, fails) VALUES (?, 0, 1) "
+                    "ON CONFLICT(book_id) DO UPDATE SET fails = fails + 1", (book_id,))
+        con.execute("UPDATE cover_search SET tried_at = ? WHERE book_id = ? AND fails >= ?",
+                    (time.time(), book_id, GIVE_UP))
+
+
 def run(cfg: Config, pause: float = PAUSE) -> int:
     """One pass over the books wanting a cover. Returns how many covers it found."""
     found = 0
+    if not get_library(cfg)["online_lookups"]:
+        return 0
     for n, book_id in enumerate(wanting(cfg)):
         if n and pause:
             time.sleep(pause)
         try:
             image = find(cfg, book_id)
-        except Stop:
+        except Stop as e:
+            if isinstance(e.__cause__, openlibrary.LookupsOff):   # switched off meanwhile: no one's fault
+                break
+            _failed(cfg, book_id)
+            log.info("Stopped looking for covers at book %s: %s", book_id, e.__cause__)
             break
         got = bool(image) and _store(cfg, book_id, image)
         found += got
         with session(cfg.db_path) as con:
             con.execute("INSERT INTO cover_search(book_id, tried_at, found) VALUES (?, ?, ?) "
-                        "ON CONFLICT(book_id) DO UPDATE SET tried_at = excluded.tried_at, found = excluded.found",
-                        (book_id, time.time(), int(got)))
+                        "ON CONFLICT(book_id) DO UPDATE SET tried_at = excluded.tried_at, found = excluded.found, "
+                        "fails = 0", (book_id, time.time(), int(got)))
     if found:
         with session(cfg.db_path) as con:
             activity.record(con, "loft.covers", "found a cover for 1 book" if found == 1

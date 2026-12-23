@@ -271,8 +271,9 @@ CREATE INDEX IF NOT EXISTS loans_book ON loans(book_id);
 -- 0.2.2: an audiobook's chapters (librivox.py), played from archive.org. Its books row has source 'librivox'.
 CREATE TABLE IF NOT EXISTS cover_search (   -- books the cover finder has asked Open Library about
     book_id  INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
-    tried_at REAL NOT NULL,
-    found    INTEGER NOT NULL DEFAULT 0
+    tried_at REAL NOT NULL,                  -- 0: not decided yet (Open Library failed on it; see fails)
+    found    INTEGER NOT NULL DEFAULT 0,
+    fails    INTEGER NOT NULL DEFAULT 0      -- passes that stopped at this book
 );
 
 CREATE TABLE IF NOT EXISTS audio_tracks (

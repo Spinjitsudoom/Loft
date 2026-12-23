@@ -134,13 +134,14 @@ def test_lookups_off_does_nothing(cfg, book, web):
     assert tried(cfg, bid) is None and asked == []
 
 
-def test_open_library_down_stops_without_recording(cfg, book, web):
+def test_open_library_down_stops_without_deciding(cfg, book, web):
     covers, found, _ = web
     covers[ISBN_URL] = OSError("down")
     found["matches"] = openlibrary.LookupFailed("down")
     first, second = book(isbn=ISBN), book("Another", isbn=ISBN)
     assert coverfinder.run(cfg, pause=0) == 0
-    assert tried(cfg, first) is None and tried(cfg, second) is None
+    assert tried(cfg, first)["tried_at"] == 0 and tried(cfg, second) is None    # not set aside: asked again
+    assert coverfinder.wanting(cfg) == [second, first]
 
 
 def test_unreadable_file_falls_back_to_the_title(cfg, book, web):
@@ -211,3 +212,25 @@ def test_the_scanner_wakes_the_finder_after_autofill(cfg):
     assert s.finder.busy()
     s.filler.running = False
     assert not s.finder.busy()
+
+
+def test_a_book_that_keeps_failing_goes_last_then_is_set_aside(cfg, book, web):
+    covers, _, _ = web
+    stuck_isbn, good_isbn = "9780261103344", ISBN
+    covers[f"https://covers.openlibrary.org/b/isbn/{stuck_isbn}-L.jpg?default=false"] = OSError("500 from archive.org")
+    covers[ISBN_URL] = jpg((200, 30, 30), (60, 90))
+    stuck, good = book("Stuck", isbn=stuck_isbn), book("Good", isbn=good_isbn)
+    assert coverfinder.run(cfg, pause=0) == 0            # stuck first: the pass stops there
+    assert coverfinder.run(cfg, pause=0) == 1            # now it goes last: the next book gets its cover
+    assert row(cfg, good)["has_cover"] == 1
+    coverfinder.run(cfg, pause=0)                        # a third failure: set aside like a book not found
+    assert stuck not in coverfinder.wanting(cfg)
+    assert stuck in coverfinder.wanting(cfg, now=time.time() + 31 * 86400)
+
+
+def test_books_left_waiting_get_covers_once_autofill_is_off(cfg, book, web):
+    bid = book()
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO autofill(book_id, state) VALUES (?, 'waiting')", (bid,))
+    libsettings.update_library(cfg, {"auto_lookup": False})
+    assert bid in coverfinder.wanting(cfg)
