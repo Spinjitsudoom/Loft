@@ -15,11 +15,12 @@ from .settings import DEFAULTS, get_settings
 from . import shelves as shelf_store
 from . import loans, ratings, statuses
 
-RECENT = 15
-SERIES_ROWS = 8
-TAG_ROWS = 6
-TAG_ROW_BOOKS = 20
+RECENT = 12          # beside the daily pick the web app shows the first 5
+SERIES_TILES = 6
+GENRE_TILES = 6
+TILE_COVERS = 3
 TAG_MIN_BOOKS = 3
+CATCH_ALL_TAGS = ("General", "Fiction", "Nonfiction", "Media Tie-In")   # too broad to be a genre tile
 SORTS = {
     "title": "sort_title COLLATE NOCASE, id",
     "added": "added_at DESC, id DESC",
@@ -50,69 +51,86 @@ def book_card(row) -> dict:
 
 
 def home(cfg: Config, user) -> dict:
-    """The home screen for this person: a hero book, then rows in the order they chose."""
+    """The home screen for this person: a hero book, then one row of each kind, in the order they chose.
+    Shelves, series and genres come as tiles, not a row of covers each."""
+    import time as _time
+    from . import picks
+
     look = get_settings(cfg, user.id)["look"] if user else DEFAULTS["look"]
     reading_now = in_progress(cfg, user.id) if user else []
-    rows_by_kind: dict[str, list[dict]] = {"continue": [], "shelves": [], "recent": [], "series": [], "genres": []}
+    rows_by_kind: dict[str, dict | None] = dict.fromkeys(("continue", "pick", "recent", "shelves", "series", "genres"))
     with session(cfg.db_path) as con:
         recent = [book_card(r) for r in con.execute(
             f"SELECT * FROM books WHERE {LIBRARY} ORDER BY {SORTS['added']} LIMIT ?", (RECENT,))]
         if not recent:
             return {"hero": None, "hero_kind": None, "hero_progress": None, "rows": []}
-        rows_by_kind["recent"].append({"title": "Recently added", "kind": "recent", "value": None, "books": recent})
+        rows_by_kind["recent"] = {"title": "Recently added", "kind": "recent", "value": None, "books": recent}
 
-        for s in con.execute(
-                f"SELECT series FROM books WHERE series != '' AND {LIBRARY} GROUP BY series HAVING COUNT(*) >= 2 "
-                "ORDER BY MAX(added_at) DESC LIMIT ?", (SERIES_ROWS,)):
-            books = [book_card(r) for r in con.execute(
-                f"SELECT * FROM books WHERE series = ? AND {LIBRARY} ORDER BY {SERIES_ORDER}", (s["series"],))]
-            rows_by_kind["series"].append({"title": s["series"], "kind": "series", "value": s["series"], "books": books})
+        series = con.execute(
+            f"SELECT series, COUNT(*) AS n FROM books WHERE series != '' AND {LIBRARY} GROUP BY series "
+            "HAVING COUNT(*) >= 2 ORDER BY MAX(added_at) DESC").fetchall()
+        if series:
+            tiles = [{"title": s["series"], "kind": "series", "value": s["series"], "count": s["n"],
+                      "covers": [book_card(r) for r in con.execute(
+                          f"SELECT * FROM books WHERE series = ? AND {LIBRARY} ORDER BY {SERIES_ORDER} LIMIT ?",
+                          (s["series"], TILE_COVERS))]} for s in series[:SERIES_TILES]]
+            rows_by_kind["series"] = {"title": "Your series", "kind": "series", "value": None,
+                                      "total": len(series), "tiles": tiles}
 
-        for t in con.execute(
-                f"SELECT j.value AS tag, COUNT(*) AS n FROM books, json_each(books.tags) j WHERE {LIBRARY} "
-                "GROUP BY j.value HAVING n >= ? ORDER BY n DESC, j.value LIMIT ?", (TAG_MIN_BOOKS, TAG_ROWS)):
-            books = [book_card(r) for r in con.execute(
-                f"SELECT books.* FROM books, json_each(books.tags) j WHERE j.value = ? AND {LIBRARY} "
-                f"ORDER BY {SORTS['title']} LIMIT ?", (t["tag"], TAG_ROW_BOOKS))]
-            rows_by_kind["genres"].append({"title": t["tag"], "kind": "tag", "value": t["tag"], "books": books})
+        skip = ",".join("?" * len(CATCH_ALL_TAGS))
+        genres = [{"title": t["tag"], "kind": "tag", "value": t["tag"], "count": t["n"], "covers": []}
+                  for t in con.execute(
+                      f"SELECT j.value AS tag, COUNT(*) AS n FROM books, json_each(books.tags) j WHERE {LIBRARY} "
+                      f"AND j.value NOT IN ({skip}) GROUP BY j.value HAVING n >= ? ORDER BY n DESC, j.value LIMIT ?",
+                      (*CATCH_ALL_TAGS, TAG_MIN_BOOKS, GENRE_TILES))]
+        if genres:
+            rows_by_kind["genres"] = {"title": "Genres", "kind": "genres", "value": None, "tiles": genres}
+
+        if user:
+            chosen = picks.daily(con, user.id, _time.strftime("%Y-%m-%d"))
+            if chosen:
+                rows_by_kind["pick"] = {"title": "From your shelves today", "kind": "pick", "value": None,
+                                        "picks": chosen}
 
     if user:
-        rows_by_kind["shelves"] = _shelf_rows(cfg, user)
+        shelf_tiles = _shelf_tiles(cfg, user)
+        if shelf_tiles:
+            rows_by_kind["shelves"] = {"title": "Your shelves", "kind": "shelves", "value": None, "tiles": shelf_tiles}
     if len(reading_now) >= 2:
-        rows_by_kind["continue"].append({"title": "Continue reading", "kind": "continue", "value": None,
-                                         "books": [{**card, "progress": p} for card, p in reading_now]})
-    rows = [row for r in look["home_rows"] if r["visible"] for row in rows_by_kind[r["kind"]]]
+        rows_by_kind["continue"] = {"title": "Continue reading", "kind": "continue", "value": None,
+                                    "books": [{**card, "progress": p} for card, p in reading_now]}
+    rows = [rows_by_kind[r["kind"]] for r in look["home_rows"] if r["visible"] and rows_by_kind.get(r["kind"])]
     if reading_now:
         card, progress = reading_now[0]
         return {"hero": card, "hero_kind": "continue", "hero_progress": progress, "rows": rows}
     return {"hero": recent[0], "hero_kind": "new", "hero_progress": None, "rows": rows}
 
 
-SHELF_ROW_BOOKS = 20
-
-
-def _shelf_rows(cfg: Config, user) -> list[dict]:
-    rows = []
+def _shelf_tiles(cfg: Config, user) -> list[dict]:
+    """A tile for each of this person's shelves with books, then Incomplete and Finished."""
+    tiles = []
     with session(cfg.db_path) as con:
         for shelf in shelf_store.list_shelves(cfg, user.id):
             if shelf["count"]:
-                books = [book_card(r) for r in con.execute(
+                covers = [book_card(r) for r in con.execute(
                     "SELECT b.* FROM shelf_books sb JOIN books b ON b.id = sb.book_id WHERE sb.shelf_id = ? "
-                    "ORDER BY sb.added_at DESC LIMIT ?", (shelf["id"], SHELF_ROW_BOOKS))]
-                rows.append({"title": shelf["name"], "kind": "shelf", "value": str(shelf["id"]), "books": books})
+                    "ORDER BY sb.added_at DESC LIMIT ?", (shelf["id"], TILE_COVERS))]
+                tiles.append({"title": shelf["name"], "kind": "shelf", "value": str(shelf["id"]),
+                              "count": shelf["count"], "covers": covers})
         mine = statuses.statuses_for(con, user.id)
 
-        def having(status: str) -> list[dict]:
-            ids = sorted((bid for bid, (s, _) in mine.items() if s == status), key=lambda bid: -mine[bid][1])
-            return _cards(con, ids[:SHELF_ROW_BOOKS])
+        def having(status: str) -> list[int]:
+            return sorted((bid for bid, (s, _) in mine.items() if s == status), key=lambda bid: -mine[bid][1])
 
         incomplete, finished = having("incomplete"), having("finished")
-    # Books stopped partway, to pick up again; then the ones read to the end.
-    if incomplete:
-        rows.append({"title": "Incomplete", "kind": "status", "value": "incomplete", "books": incomplete})
-    if finished:
-        rows.append({"title": "Finished", "kind": "finished", "value": "", "books": finished})
-    return rows
+        # Books stopped partway, to pick up again; then the ones read to the end.
+        if incomplete:
+            tiles.append({"title": "Incomplete", "kind": "status", "value": "incomplete", "count": len(incomplete),
+                          "covers": _cards(con, incomplete[:TILE_COVERS])})
+        if finished:
+            tiles.append({"title": "Finished", "kind": "finished", "value": "", "count": len(finished),
+                          "covers": _cards(con, finished[:TILE_COVERS])})
+    return tiles
 
 
 def _cards(con, ids: list[int]) -> list[dict]:

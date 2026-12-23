@@ -100,11 +100,12 @@ def test_home_rows_for_shelves(cfg, people, add):
     want = shelves.list_shelves(cfg, etta.id)[0]["id"]
     shelves.create(cfg, etta.id, "Empty")
     shelves.add(cfg, etta.id, want, b)
-    rows = [(r["kind"], r["title"]) for r in library.home(cfg, etta)["rows"]]
-    assert ("shelf", "Want to read") in rows and ("shelf", "Empty") not in rows
+    def tiles():
+        row = next(r for r in library.home(cfg, etta)["rows"] if r["kind"] == "shelves")
+        return [(t["kind"], t["title"]) for t in row["tiles"]]
+    assert ("shelf", "Want to read") in tiles() and ("shelf", "Empty") not in tiles()
     reading.save_progress(cfg, etta.id, a, file_id=_file(cfg, a), page=9, pages=10)   # (reading b would take it off Want to read)
-    rows = [(r["kind"], r["title"]) for r in library.home(cfg, etta)["rows"]]
-    assert rows.index(("shelf", "Want to read")) < rows.index(("finished", "Finished")) < rows.index(("recent", "Recently added"))
+    assert tiles().index(("shelf", "Want to read")) < tiles().index(("finished", "Finished"))
 
 
 def test_old_home_rows_keep_their_order(cfg, people):
@@ -115,7 +116,7 @@ def test_old_home_rows_keep_their_order(cfg, people):
         con.execute("INSERT INTO user_settings(user_id, data) VALUES (?, ?)",
                     (etta.id, json.dumps({"look": {"home_rows": old}})))
     rows = settings.get_settings(cfg, etta.id)["look"]["home_rows"]
-    assert rows == old + [{"kind": "shelves", "visible": True}]
+    assert rows == old[:2] + [{"kind": "pick", "visible": False}] + old[2:] + [{"kind": "shelves", "visible": True}]
 
 
 def test_shelf_routes(client):

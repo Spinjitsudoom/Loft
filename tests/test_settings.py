@@ -26,7 +26,7 @@ def test_patch_keeps_the_rest(cfg, user):
 
 
 def test_home_rows_reorder(cfg, user):
-    rows = [{"kind": k, "visible": k != "recent"} for k in ("genres", "recent", "series", "shelves", "continue")]
+    rows = [{"kind": k, "visible": k != "recent"} for k in ("genres", "recent", "pick", "series", "shelves", "continue")]
     assert update_settings(cfg, user.id, {"look": {"home_rows": rows}})["look"]["home_rows"] == rows
 
 
@@ -59,3 +59,16 @@ def test_defaults_are_not_shared(cfg, user):
     s = get_settings(cfg, user.id)
     s["look"]["home_rows"].clear()
     assert get_settings(cfg, user.id)["look"]["home_rows"] == DEFAULTS["look"]["home_rows"]
+
+
+def test_old_rows_get_pick_before_recent(cfg, user):
+    from loft.db import session
+    import json as _json
+    old = [{"kind": "series", "visible": True}, {"kind": "continue", "visible": True},
+           {"kind": "recent", "visible": False}, {"kind": "genres", "visible": True},
+           {"kind": "shelves", "visible": True}]
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO user_settings(user_id, data) VALUES (?, ?)",
+                    (user.id, _json.dumps({"look": {"home_rows": old}})))
+    rows = get_settings(cfg, user.id)["look"]["home_rows"]
+    assert rows == old[:2] + [{"kind": "pick", "visible": False}] + old[2:]

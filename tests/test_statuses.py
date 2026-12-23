@@ -133,12 +133,12 @@ def test_home_rows(cfg, ann, add):
     statuses.set_status(cfg, ann.id, marked, "finished")
     home = library.home(cfg, ann)
     assert home["hero_kind"] == "continue" and home["hero"]["id"] == now_
-    rows = {r["title"]: [b["id"] for b in r["books"]] for r in home["rows"]}
-    assert rows["Continue reading"] == [now_, hours]
-    assert rows["Incomplete"] == [twenty]
-    assert sorted(rows["Finished"]) == sorted([done, marked])
-    incomplete = next(r for r in home["rows"] if r["title"] == "Incomplete")
-    assert (incomplete["kind"], incomplete["value"]) == ("status", "incomplete")
+    rows = {r["title"]: r for r in home["rows"]}
+    assert [b["id"] for b in rows["Continue reading"]["books"]] == [now_, hours]
+    tiles = {t["title"]: t for t in rows["Your shelves"]["tiles"]}
+    assert [b["id"] for b in tiles["Incomplete"]["covers"]] == [twenty] and tiles["Incomplete"]["count"] == 1
+    assert sorted(b["id"] for b in tiles["Finished"]["covers"]) == sorted([done, marked])
+    assert (tiles["Incomplete"]["kind"], tiles["Incomplete"]["value"]) == ("status", "incomplete")
     listed = library.list_books(cfg, kind="status", value="abandoned", user=ann)
     assert [b["id"] for b in listed["books"]] == [forty] and listed["total"] == 1
     assert {b["id"] for b in library.list_books(cfg, kind="finished", value="", user=ann)["books"]} == {done, marked}

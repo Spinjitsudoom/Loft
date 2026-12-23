@@ -30,7 +30,9 @@ def _ids(books):
 
 
 def _row_ids(home):
-    return {b["id"] for row in home["rows"] for b in row["books"]} | ({home["hero"]["id"]} if home["hero"] else set())
+    books = [b for row in home["rows"] for b in row.get("books", []) + row.get("picks", [])
+             + [c for t in row.get("tiles", []) for c in t["covers"]]]
+    return {b["id"] for b in books} | ({home["hero"]["id"]} if home["hero"] else set())
 
 
 def test_book_card_says_audio(cfg, add):

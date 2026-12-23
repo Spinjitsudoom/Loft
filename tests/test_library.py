@@ -7,27 +7,38 @@ def titles(cards):
     return [c["title"] for c in cards]
 
 
-def test_home_rows(cfg, add):
+def test_home_rows_are_one_per_kind(cfg, add):
     for i in range(20):
         add(f"Loose {i:02}")
     add("Ten", series="Saga", index=10)
     add("One", series="Saga", index=1)
     add("Two", series="Saga", index=2)
-    add("Solo", series="Alone", index=1)  # a series of one gets no row
+    add("Solo", series="Alone", index=1)  # a series of one gets no tile
     for t in ("Horror A", "Horror B", "Horror C"):
         add(t, tags=["Horror"])
     add("Rare", tags=["Rare", "Horror"])
     add("Rare 2", tags=["Rare"])
+    for i in range(5):
+        add(f"Plain {i}", tags=["General"])    # a catch-all tag gets no tile
     home = library.home(cfg, None)
-    assert home["hero"]["title"] == "Rare 2"
-    rows = home["rows"]
-    assert rows[0]["title"] == "Recently added" and rows[0]["kind"] == "recent" and len(rows[0]["books"]) == 15
-    saga = next(r for r in rows if r["kind"] == "series")
-    assert (saga["title"], saga["value"], titles(saga["books"])) == ("Saga", "Saga", ["One", "Two", "Ten"])
-    assert not any(r["value"] == "Alone" for r in rows)
-    tag_rows = [r for r in rows if r["kind"] == "tag"]
-    assert [r["value"] for r in tag_rows] == ["Horror"]  # "Rare" has only 2 books
-    assert titles(tag_rows[0]["books"]) == ["Horror A", "Horror B", "Horror C", "Rare"]
+    assert home["hero"]["title"] == "Plain 4"
+    rows = {r["kind"]: r for r in home["rows"]}
+    assert [r["kind"] for r in home["rows"]] == ["recent", "series", "genres"]
+    assert rows["recent"]["title"] == "Recently added" and len(rows["recent"]["books"]) == 12
+    series = rows["series"]
+    assert series["title"] == "Your series" and series["total"] == 1
+    assert [(t["title"], t["kind"], t["value"], t["count"], titles(t["covers"])) for t in series["tiles"]] == [
+        ("Saga", "series", "Saga", 3, ["One", "Two", "Ten"])]
+    assert [(t["title"], t["kind"], t["value"], t["count"], t["covers"]) for t in rows["genres"]["tiles"]] == [
+        ("Horror", "tag", "Horror", 4, [])]   # "Rare" has only 2 books
+
+
+def test_series_tiles_are_the_six_latest(cfg, add):
+    for i in range(8):
+        add(f"{i}a", series=f"S{i}", index=1)
+        add(f"{i}b", series=f"S{i}", index=2)
+    row = next(r for r in library.home(cfg, None)["rows"] if r["kind"] == "series")
+    assert row["total"] == 8 and [t["title"] for t in row["tiles"]] == ["S7", "S6", "S5", "S4", "S3", "S2"]
 
 
 def test_card_shape(cfg, add):

@@ -55,7 +55,8 @@ def test_scan_route(client):
 
 def test_home_and_book(client):
     home = client.get("/api/home").json()
-    assert home["hero"] and home["rows"][0]["kind"] == "recent"
+    kinds = [r["kind"] for r in home["rows"]]
+    assert home["hero"] and kinds.index("pick") == kinds.index("recent") - 1   # the pick sits beside Recently added
     b = client.get(f"/api/books/{book_id(client, 'It')}").json()
     assert b["description"] == "Derry." and "<" not in b["description"]
     assert client.get("/api/books/99999").status_code == 404

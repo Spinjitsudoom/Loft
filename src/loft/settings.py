@@ -12,7 +12,7 @@ import json
 from .config import Config
 from .db import session
 
-HOME_ROW_KINDS = ("continue", "shelves", "recent", "series", "genres")
+HOME_ROW_KINDS = ("continue", "pick", "recent", "shelves", "series", "genres")
 
 DEFAULTS: dict = {
     "reading": {"mode": "pages", "theme": "dark", "turn_speed": "normal", "spread": True, "left_handed": False,
@@ -56,6 +56,11 @@ def _complete_rows(rows):
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         return rows
     have = {r.get("kind") for r in rows}
+    rows = list(rows)
+    if "pick" not in have and "recent" in have:   # the daily pick sits just before Recently added, as it does
+        at = next(i for i, r in enumerate(rows) if r.get("kind") == "recent")
+        rows.insert(at, {"kind": "pick", "visible": bool(rows[at].get("visible", True))})
+        have.add("pick")
     return rows + [{"kind": k, "visible": True} for k in HOME_ROW_KINDS if k not in have]
 
 

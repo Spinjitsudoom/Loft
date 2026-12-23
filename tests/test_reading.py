@@ -99,9 +99,9 @@ def test_home_rows_follow_settings(cfg, sam, add):
         add(f"S{i}", series="Saga", index=i + 1, tags=["Horror"])
     order = [{"kind": "genres", "visible": True}, {"kind": "recent", "visible": False},
              {"kind": "series", "visible": True}, {"kind": "continue", "visible": True},
-             {"kind": "shelves", "visible": True}]
+             {"kind": "shelves", "visible": True}, {"kind": "pick", "visible": False}]
     update_settings(cfg, sam.id, {"look": {"home_rows": order}})
-    assert [r["kind"] for r in library.home(cfg, sam)["rows"]] == ["tag", "series"]
+    assert [r["kind"] for r in library.home(cfg, sam)["rows"]] == ["genres", "series"]
 
 
 def test_get_book_has_your_progress(cfg, sam, add):
