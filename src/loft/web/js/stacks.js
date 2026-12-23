@@ -1,11 +1,9 @@
 // The stacks: the whole library as bookcases, signed by series, section or author, with books
-// standing spine-out (or face-out). One bar on top chooses how to shelve and narrows what's shown;
-// on a phone its filters fold behind one button. Tap a spine and the book slides out.
+// standing face-out. One bar on top chooses how to shelve and narrows what's shown; on a phone its
+// filters fold behind one button. Tap a cover and its details slide out beside it.
 import { api, authorLine, esc, seriesLine } from "./api.js";
 import { coverHTML } from "./cover.js";
-import { spineTitle } from "./titles.js";
 import { STATUS_LABELS as STATUS } from "./statusmenu.js";
-import { LINE_HEIGHT, fitTitle, hash, plainQuotes, spineColours } from "./spines.js";
 
 const KEPT = "loft-stacks";
 const BY = [["series", "Series"], ["section", "Sections"], ["author", "Authors"]];
@@ -17,81 +15,17 @@ function remembered() {
   try { return JSON.parse(localStorage.getItem(KEPT) || "{}"); } catch { return {}; }
 }
 
-// Thicker for longer books: pages when Loft knows them, else the file's size.
-function thickness(b) {
-  if (b.pages) return Math.round(Math.min(46, Math.max(13, 9 + b.pages / 9)));
-  const mb = (b.size || 0) / 1e6;
-  return Math.round(Math.min(40, Math.max(14, 14 + Math.log2(Math.max(1, mb)) * 4)));
-}
-
-
-const number = (i) => (i == null ? "" : String(i).replace(/\.0$/, ""));
-
-// A bound spine: cloth in the cover's main colour, two ribs, and the title on a label in its second.
-function spineHTML(b, inSeries = false) {
-  const { c, label, letter, trim } = spineColours(b);
-  const tall = 84 + (hash(b.id) % 15);  // a real shelf is never all one height
-  const reading = b.progress && !b.progress.finished;
-  return `<button type="button" class="spine${reading ? " is-reading" : ""}" data-book="${b.id}" aria-expanded="false"
-      style="--c:${esc(c)};--label:${esc(label)};--letter:${letter};--trim:${trim};--w:${thickness(b)}px;--tall:${tall}%"
-      aria-label="${esc(b.title)}${b.authors.length ? `, by ${esc(authorLine(b.authors))}` : ""}${reading ? ", reading" : ""}">
-    <span class="spine-rib spine-rib-top"></span><span class="spine-rib spine-rib-foot"></span>
-    <span class="spine-orn" aria-hidden="true">✦</span>
-    <span class="spine-label"></span>
-    <span class="spine-title">${esc(plainQuotes(spineTitle(b, inSeries)))}</span>
-    ${b.series_index ? `<span class="spine-no">${esc(number(b.series_index))}</span>` : ""}
-  </button>`;
-}
-
-// Every title at the largest size at which it fits its label. Sizes come from one layout read (a
-// spine's height, so the row's) and a canvas, so a long shelf costs no extra layout.
-const LABEL_TOP = 0.15, LABEL_FOOT = 0.18;
-const FONT = "Literata";
-let pen = null;
-// Measured at the size itself, not scaled: Literata's letters are wider at small (optical) sizes.
-const textWidths = new Map();
-function measure(text, size) {
-  const key = `${size} ${text}`;
-  let w = textWidths.get(key);
-  if (w === undefined) {
-    pen ||= document.createElement("canvas").getContext("2d");
-    pen.font = `600 ${size}px ${FONT}`;
-    w = pen.measureText(text).width;
-    textWidths.set(key, w);
-  }
-  return w;
-}
-
-async function fitSpines(main) {
-  const spines = [...main.querySelectorAll(".spine")];
-  if (!spines.length) return;
-  try {
-    await document.fonts.load(`600 12px ${FONT}`);
-    await document.fonts.ready;
-  } catch { /* measured with whatever font there is */ }
-  if (!spines[0].isConnected) return;
-  const tall = (s) => parseFloat(s.style.getPropertyValue("--tall")) / 100;
-  const row = spines[0].offsetHeight / tall(spines[0]);
-  if (!row) return;
-  textWidths.clear();  // the font may have arrived since the last fitting
-  for (const s of spines) {
-    const t = s.querySelector(".spine-title");
-    const width = parseFloat(s.style.getPropertyValue("--w"));
-    const { size, lines, fits } = fitTitle(t.textContent, row * tall(s) * (1 - LABEL_TOP - LABEL_FOOT), width, measure);
-    const block = (fits ? lines : 1) * size * LINE_HEIGHT;  // a title that can't fit: one line, cut short
-    t.style.setProperty("--fs", `${size}px`);
-    Object.assign(t.style, { width: `${block}px`, left: `${(width - block) / 2}px`, right: "auto", whiteSpace: fits ? "" : "nowrap" });
-  }
-}
-
+// A book face-out: a button, so it opens its details from the keyboard too.
 function faceHTML(b) {
-  return `<a class="face" href="#/book/${b.id}" title="${esc(b.title)}">${coverHTML(b, 240)}</a>`;
+  const reading = b.progress && !b.progress.finished;
+  return `<button type="button" class="face${reading ? " is-reading" : ""}" data-book="${b.id}" aria-expanded="false"
+      aria-label="${esc(b.title)}${b.authors.length ? `, by ${esc(authorLine(b.authors))}` : ""}${reading ? ", reading" : ""}">${coverHTML(b, 480)}</button>`;
 }
 
+// Its details, beside it: the cover isn't shown twice.
 function pulledHTML(b) {
   const reading = b.progress && !b.progress.finished;
   return `<div class="pulled" data-pulled="${b.id}">
-    <a class="pulled-cover" href="#/book/${b.id}" tabindex="-1">${coverHTML(b, 240)}</a>
     <div class="pulled-text">
       <strong>${esc(b.title)}</strong>
       ${b.authors.length ? `<span>${esc(authorLine(b.authors))}</span>` : ""}
@@ -106,8 +40,8 @@ function pulledHTML(b) {
 }
 
 // On lettered shelves (and the books in no series) a name card stands where one author's books begin.
-function shelfHTML(c, view) {
-  const one = view === "covers" ? (b) => faceHTML(b) : (b) => spineHTML(b, c.kind === "series");
+function shelfHTML(c) {
+  const one = faceHTML;
   if (c.kind !== "letter" && c.kind !== "loose") return c.books.map(one).join("");
   let last = null;
   return c.books.map((b) => {
@@ -127,10 +61,10 @@ function caseLink(c) {
 export async function renderStacks(main, params) {
   const kept = remembered();
   const pick = (k, fallback = "") => (params.has(k) ? params.get(k) : (kept[k] ?? fallback));
-  const state = { by: pick("by", "series"), view: pick("view", "spines") };
+  const state = { by: pick("by", "series") };
   for (const f of FILTERS) state[f] = params.get(f) || "";
   if (!BY.some(([k]) => k === state.by)) state.by = "series";
-  try { localStorage.setItem(KEPT, JSON.stringify({ by: state.by, view: state.view })); } catch { /* fine */ }
+  try { localStorage.setItem(KEPT, JSON.stringify({ by: state.by })); } catch { /* fine */ }
 
   const q = new URLSearchParams({ by: state.by });
   for (const f of FILTERS) if (state[f]) q.set(f, state[f]);
@@ -168,32 +102,22 @@ export async function renderStacks(main, params) {
         ${Object.keys(f.format).length > 1 || state.format ? select("format", "Format", Object.entries(f.format).map(([k, n]) => [k, FORMATS[k] || k.toUpperCase(), n])) : ""}
         ${active ? `<button class="link-btn" type="button" data-clear>Clear filters</button>` : ""}
       </div>
-      <div class="segmented stacks-view" role="radiogroup" aria-label="Show books">${[["spines", "Spines"], ["covers", "Covers"]].map(([k, label]) =>
-        `<button type="button" role="radio" aria-checked="${state.view === k}" data-view="${k}">${label}</button>`).join("")}</div>
     </div>
     ${data.cases.length ? data.cases.map((c) => `<section class="case" aria-label="${esc(c.title)}" data-trail="${esc(c.title)}">
         <header class="case-sign">
           <h2>${esc(c.title)}</h2><span class="case-count">${c.count}</span>
           ${caseLink(c) ? `<a class="see-all" href="${caseLink(c)}">See all</a>` : ""}
         </header>
-        <div class="case-shelf ${state.view === "covers" ? "is-faces" : ""}">
-          <div class="case-row">${shelfHTML(c, state.view)}</div>
+        <div class="case-shelf">
+          <div class="case-row">${shelfHTML(c)}</div>
         </div>
       </section>`).join("")
       : active ? `<div class="empty"><p>No books match those filters.</p><button class="btn" type="button" data-clear>Clear filters</button></div>`
       : `<div class="empty"><p>The shelves are empty.</p><a class="btn" href="#/add">Add books</a></div>`}
   </section>`;
 
-  const phone = matchMedia("(max-width: 700px)");  // where the rows are shorter
-  const refit = () => fitSpines(main);
-  if (state.view !== "covers") {
-    fitSpines(main);
-    phone.addEventListener("change", refit);
-  }
-
   const books = new Map(data.cases.flatMap((c) => c.books).map((b) => [String(b.id), b]));
   main.querySelectorAll("[data-by]").forEach((b) => b.addEventListener("click", () => go({ by: b.dataset.by })));
-  main.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => go({ view: b.dataset.view })));
   main.querySelectorAll("[data-filter]").forEach((s) => s.addEventListener("change", () => go({ [s.dataset.filter]: s.value })));
   main.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => go(Object.fromEntries(FILTERS.map((k) => [k, ""])))));
   const toggle = main.querySelector("[data-toggle]");
@@ -202,23 +126,23 @@ export async function renderStacks(main, params) {
     toggle.setAttribute("aria-expanded", String(open));
   });
 
-  // Tap a spine: the book slides out beside it; tap again (or another, or Escape) to put it back.
+  // Tap a cover: its details slide out beside it; tap again (or another, or Escape) to put them back.
   const putBack = () => {
     main.querySelectorAll(".pulled").forEach((p) => {
       p.classList.remove("is-out");
       setTimeout(() => p.remove(), 260);
     });
-    main.querySelectorAll(".spine[aria-expanded=true]").forEach((s) => s.setAttribute("aria-expanded", "false"));
+    main.querySelectorAll(".face[aria-expanded=true]").forEach((f) => f.setAttribute("aria-expanded", "false"));
   };
   main.addEventListener("click", (e) => {
-    const spine = e.target.closest(".spine");
-    if (!spine) return;
-    const wasOut = spine.getAttribute("aria-expanded") === "true";
+    const face = e.target.closest(".face");
+    if (!face) return;
+    const wasOut = face.getAttribute("aria-expanded") === "true";
     putBack();
     if (wasOut) return;
-    spine.setAttribute("aria-expanded", "true");
-    spine.insertAdjacentHTML("afterend", pulledHTML(books.get(spine.dataset.book)));
-    const pulled = spine.nextElementSibling;
+    face.setAttribute("aria-expanded", "true");
+    face.insertAdjacentHTML("afterend", pulledHTML(books.get(face.dataset.book)));
+    const pulled = face.nextElementSibling;
     requestAnimationFrame(() => {
       pulled.classList.add("is-out");
       setTimeout(() => pulled.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }), 200);
@@ -226,8 +150,5 @@ export async function renderStacks(main, params) {
   });
   const onKey = (e) => { if (e.key === "Escape") putBack(); };
   document.addEventListener("keydown", onKey);
-  window.addEventListener("hashchange", () => {
-    document.removeEventListener("keydown", onKey);
-    phone.removeEventListener("change", refit);
-  }, { once: true });
+  window.addEventListener("hashchange", () => document.removeEventListener("keydown", onKey), { once: true });
 }

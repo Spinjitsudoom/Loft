@@ -10,6 +10,11 @@
   book out, shows in Continue and finishes and returns it like reading does. Audiobooks stay out
   of the library's own lists (stacks, search, home rows, the check, autofill) and scans never
   remove them.
+- The stacks show covers only, 184 px wide (150 px on a phone); clicking one slides its details
+  out beside it. The spines, the Spines/Covers switch and the spine colouring job are gone.
+- Books with no cover get one from Open Library after each scan: by the ISBN inside the book's
+  file, else a title match Loft is sure of. Never replaces a cover or an admin's choice; a book
+  not found is asked about again after 30 days.
 
 ## 0.2.1 (2026-12-22)
 

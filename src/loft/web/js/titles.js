@@ -12,29 +12,6 @@ export function searchTitle(title) {
     .trim();
 }
 
-// Inside a series' case the spine needn't repeat the series: "Assassin's Creed: Brotherhood" → "Brotherhood".
-export function spineTitle(b, inSeries) {
-  if (!inSeries || !b.series) return b.title;
-  // Match the series at the start of the title letter by letter, ignoring punctuation and spaces:
-  // "Avatar: The Last Airbender - North and South" starts with "Avatar: The Last Airbender: North and South".
-  const want = b.series.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  let i = 0, got = "";
-  const title = b.title;
-  while (i < title.length && got.length < want.length) {
-    const ch = title[i].toLowerCase();
-    if (/[\p{L}\p{N}]/u.test(ch)) {
-      if (ch !== want[got.length]) return b.title;
-      got += ch;
-    }
-    i += 1;
-  }
-  if (got !== want) return b.title;
-  const rest = title.slice(i).replace(/^[\s:.,#–—-]+/, "");
-  // Only a number left: like a numbered volume, the spine shows the series (the number sits below).
-  if (!rest || /^(no\.?\s*|vol(ume)?\.?\s*|#)?\d+(\.\d+)?$/i.test(rest)) return b.series;
-  return rest;
-}
-
 // A series and its number, from a title that carries them: "#04 Assassin's Creed - Revelations",
 // "Assassin's Creed Book 4", "Uprising #8", "Geronimo Stilton, Vol. 2: Cat and Mouse". Else null
 // (a number alone, as in "Fahrenheit 451", isn't a series).
