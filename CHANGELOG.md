@@ -2,6 +2,14 @@
 
 ## 0.2.2rc5 (2026-12-23, test build)
 
+- A calmer home page: Continue, then "From your shelves today" (one unstarted book a day from your
+  shelves, then the next in a series you've read from, then anything; Another pick cycles) beside
+  the five newest books, then tiles for your shelves, series (up to 6) and genres (up to 6, skipping
+  General, Fiction, Nonfiction and Media Tie-In).
+- An Overview at the top of Library settings, for admins: books, authors, series, people, time read,
+  size on disk, a sentence about the week and 14 days of reading (brass) and listening (teal) bars.
+  Time is recorded from the gaps between place saves, at most 5 minutes (reading) or 1 minute
+  (listening) per save.
 - Audiobooks from LibriVox: a Listen page (for everyone, while online lookups are on) searches
   LibriVox's recordings on archive.org; Play keeps the recording in Loft as an audiobook and plays
   it from archive.org (nothing is stored on the server). A player bar along the bottom keeps

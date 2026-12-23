@@ -18,6 +18,14 @@
       {
         "title": "Covers for books without one",
         "text": "Books with no cover get one from Open Library in the background, while online lookups are on. A cover you chose, or removed, is left as it is."
+      },
+      {
+        "title": "A calmer home page",
+        "text": "Home now opens with a book picked for you each day from your own shelves (Another pick shows the next), beside the newest books. Your shelves, series and genres come as tiles instead of a long run of rows."
+      },
+      {
+        "title": "An Overview for admins",
+        "text": "Library settings opens with an Overview: how many books, authors and series there are, how much room they take, and two weeks of reading (brass) and listening (teal). Reading time is counted from this update on."
       }
     ]
   },
