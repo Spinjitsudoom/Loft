@@ -5,7 +5,7 @@ import { ACCENTS, loadPrefs, patchPrefs } from "./prefs.js";
 import { state } from "./main.js";
 import { showWhatsNew } from "./whatsnew.js";
 
-const ROW_NAMES = { continue: "Continue reading", shelves: "Your shelves", recent: "Recently added", series: "Series", genres: "Genres" };
+const ROW_NAMES = { continue: "Continue reading", pick: "From your shelves today", shelves: "Your shelves", recent: "Recently added", series: "Your series", genres: "Genres" };
 const ACCENT_NAMES = { brass: "Brass", sage: "Sage", dusk: "Dusk", rose: "Rose", lilac: "Lilac" };
 
 let noteTimer;

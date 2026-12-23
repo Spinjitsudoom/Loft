@@ -1,5 +1,6 @@
 // The cover wall: a lamplit book at the top, then shelves of covers.
 import { api, authorLine, esc, icon, seriesLine } from "./api.js";
+import { homeRowsHTML, pickCardHTML, shelfHTML, shelfItem } from "./homerows.js";
 import { coverHTML } from "./cover.js";
 import { state } from "./main.js";
 import { lengthText } from "./audio.js";
@@ -7,40 +8,7 @@ import { play } from "./player.js";
 
 export const canRead = (book) => (book.files || []).some((f) => f.readable);
 
-function progressBar(p) {
-  return p ? `<span class="cover-progress" aria-label="${Math.round(p.position * 100)}% read"><i style="width:${(p.position * 100).toFixed(1)}%"></i></span>` : "";
-}
-
-export function shelfItem(book) {
-  const href = book.progress && !book.audio ? `#/read/${book.id}` : `#/book/${book.id}`;
-  return `<li class="shelf-item">
-    <a href="${href}" class="shelf-link">
-      ${coverHTML(book, 240)}
-      ${progressBar(book.progress)}
-      <span class="shelf-title">${esc(book.title)}</span>
-      <span class="shelf-author">${esc(authorLine(book.authors))}</span>
-    </a>
-  </li>`;
-}
-
-function allLink(row) {
-  if (row.kind === "recent") return "#/all?sort=added&title=Recently%20added";
-  return `#/all?kind=${row.kind}&value=${encodeURIComponent(row.value)}&title=${encodeURIComponent(row.title)}`;
-}
-
-export function shelfHTML(row) {
-  return `<section class="shelf" aria-label="${esc(row.title)}"${row.trail === false ? "" : ` data-trail="${esc(row.title)}"`}>
-    <header class="shelf-head">
-      <h2>${esc(row.title)}</h2>
-      ${row.kind === "continue" || row.kind === "device" ? "" : `<a class="see-all" href="${allLink(row)}">See all</a>`}
-    </header>
-    <div class="shelf-frame">
-      <button class="shelf-arrow prev" type="button" aria-label="Scroll left" tabindex="-1">${icon("left")}</button>
-      <ul class="shelf-row">${row.books.map(shelfItem).join("")}</ul>
-      <button class="shelf-arrow next" type="button" aria-label="Scroll right" tabindex="-1">${icon("right")}</button>
-    </div>
-  </section>`;
-}
+export { shelfItem, shelfHTML };
 
 export function wireShelves(root) {
   for (const frame of root.querySelectorAll(".shelf-frame")) {
@@ -97,8 +65,25 @@ export async function renderHome(main) {
   const onDevice = (await deviceBooks()).filter((b) => !b.downloading);
   const rows = [...home.rows];
   if (onDevice.length) rows.splice(rows[0] && rows[0].kind === "continue" ? 1 : 0, 0, { kind: "device", title: "On this device", books: onDevice });
-  main.innerHTML = heroHTML(home, detail) + rows.map(shelfHTML).join("")
+  main.innerHTML = heroHTML(home, detail) + homeRowsHTML(rows)
     + `<p class="home-more"><a class="btn" href="#/stacks">${icon("shelf")}Browse the whole library</a></p>`;
   wireShelves(main);
   main.querySelector("[data-hero-listen]")?.addEventListener("click", () => play(home.hero.id).catch(() => {}));
+  wirePick(main, rows.find((r) => r.kind === "pick"));
+}
+
+/** Another pick shows the next candidate, round and round; Play starts an audiobook pick. */
+function wirePick(main, row) {
+  const card = main.querySelector("[data-pick-card]");
+  if (!card || !row) return;
+  let at = 0;
+  card.addEventListener("click", (e) => {
+    if (e.target.closest("[data-pick-next]")) {
+      at = (at + 1) % row.picks.length;
+      card.innerHTML = pickCardHTML(row.picks[at]);
+      card.querySelector("[data-pick-next]")?.focus();
+    }
+    const listen = e.target.closest("[data-pick-play]");
+    if (listen) play(Number(listen.dataset.pickPlay)).catch(() => {});
+  });
 }
