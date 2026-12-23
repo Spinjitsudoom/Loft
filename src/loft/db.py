@@ -89,6 +89,15 @@ CREATE TABLE IF NOT EXISTS progress (
     PRIMARY KEY (user_id, book_id)
 );
 
+-- Seconds spent reading or listening, per person and day (overview.py), from the gaps between place saves.
+CREATE TABLE IF NOT EXISTS reading_time (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day     TEXT NOT NULL,                 -- YYYY-MM-DD, the server's local date
+    kind    TEXT NOT NULL,                 -- 'reading' or 'listening'
+    seconds REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day, kind)
+);
+
 CREATE TABLE IF NOT EXISTS bookmarks (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

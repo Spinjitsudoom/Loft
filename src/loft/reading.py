@@ -11,7 +11,7 @@ import math
 import time
 
 from .config import Config
-from . import loans, statuses
+from . import loans, overview, statuses
 from .db import session
 
 CLOCK_SLACK = 60  # seconds a device's clock may run ahead of the server's
@@ -67,6 +67,9 @@ def _keep_place(cfg: Config, user_id: int, book_id: int, *, file_id: int, page: 
     at = min(at, now + CLOCK_SLACK)  # a device whose clock runs ahead can't lock out the others
     with session(cfg.db_path) as con:
         loans.settle(con, user_id, at)    # a loan quiet for a month before this reading was abandoned
+        before = con.execute("SELECT updated_at FROM progress WHERE user_id = ? AND book_id = ?",
+                             (user_id, book_id)).fetchone()
+        source = con.execute("SELECT source FROM books WHERE id = ?", (book_id,)).fetchone()
         kept = con.execute(
             "INSERT INTO progress(user_id, book_id, file_id, page, pages, position, finished, updated_at, locator) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, book_id) DO UPDATE SET "
@@ -78,6 +81,8 @@ def _keep_place(cfg: Config, user_id: int, book_id: int, *, file_id: int, page: 
         statuses.read_now(con, user_id, book_id, at)
         if kept:   # a late save from another device, older than what's kept, moves nothing
             loans.reading(con, user_id, book_id, at, finished)
+            overview.record(con, user_id, before["updated_at"] if before else None, at,
+                            listening=bool(source and source["source"]))
 
 
 FINISH_SLACK = 10   # an audiobook within this many seconds of its last chapter's end is finished
