@@ -21,7 +21,8 @@ import time
 import unicodedata
 from difflib import SequenceMatcher
 
-from . import activity, editing, libsettings, lookups, openlibrary
+from . import activity, comicmeta, comicvine, editing, libsettings, lookups, metron, openlibrary
+from .comicmeta import Hints
 from .config import Config
 from .covers import remove_cover
 from .db import session
@@ -113,6 +114,37 @@ def is_sure(title: str, authors: list[str], cand: dict) -> bool:
     said = _norm(f"{theirs} {cand.get('description') or ''}")
     return bool(part and series) and any(_similar(part, t) for t in names | {_part(theirs)}) \
         and f" {series} " in f" {said} "
+
+
+def comic_sure(title: str, hints: Hints, cand: dict) -> bool:
+    """A Comic Vine or Metron issue is this comic: the titles agree, at least one more thing Loft knows
+    (number, year within one, publisher) agrees, and nothing Loft knows disagrees."""
+    ours, name = comicmeta.words(title), comicmeta.words(cand.get("title") or "")
+    whole = name | comicmeta.words(cand.get("series") or "")
+    if not ours or not name or not (ours <= whole or name <= ours):
+        return False
+    agree = disagree = 0
+    if hints.number and cand.get("series_index") is not None:
+        try:
+            same = float(hints.number) == float(cand["series_index"])
+        except ValueError:
+            same = False
+        agree, disagree = agree + same, disagree + (not same)
+    year = cand.get("cover_year")
+    if hints.year and year:
+        same = abs(hints.year - year) <= 1
+        agree, disagree = agree + same, disagree + (not same)
+    theirs = (cand.get("publisher") or "").casefold()
+    if hints.publisher and theirs:
+        ours_p = hints.publisher.casefold()
+        same = ours_p in theirs or theirs in ours_p
+        agree, disagree = agree + same, disagree + (not same)
+    return agree >= 1 and disagree == 0
+
+
+def comic_sources_set(cfg: Config) -> list:
+    """The comic databases the admin has set up (their modules)."""
+    return [m for m in (comicvine, metron) if (m.key(cfg)[0] if m is metron else m.key(cfg))]
 
 
 def series_for(title: str, theirs: str) -> tuple[str, float] | None:
@@ -230,16 +262,32 @@ def fill_book(cfg: Config, book_id: int) -> str:
         return "complete"
 
     authors = json.loads(row["authors"] or "[]")
-    query = {"title": search_title(row["title"]), "comic": bool(formats & COMICS), "lang": row["language"] or "en"}
+    comic = bool(formats & COMICS)
+    comic_dbs = comic_sources_set(cfg) if comic else []
+    if any(m.limited() for m in comic_dbs):
+        return "waiting"  # a comic database is resting: this comic waits for the next pass, no try used
+    hints = comicmeta.book_hints(cfg, book_id) if comic else None
+    query = {"title": search_title(row["title"]), "comic": comic, "lang": row["language"] or "en", "hints": hints}
     try:
         found = lookups.search(cfg, author=authors[0] if authors else "", **query)
         if not found and authors:
             found = lookups.search(cfg, author="", **query)
     except LookupFailed:
+        if any(m.limited() for m in comic_dbs):
+            return "waiting"
         state = "unsure" if tries + 1 >= TRIES else "waiting"
         _record(cfg, book_id, state, tries=tries + 1)
         return state
-    sure = [c for c in found if is_sure(row["title"], authors, c)]
+    if comic_dbs:
+        # Only a comic database's issue, and only when exactly one issue is sure.
+        sure = [c for c in found if c.get("source") in lookups.COMIC_SOURCES and comic_sure(row["title"], hints, c)]
+        if len({(c["series"].casefold(), c.get("series_index"), c.get("cover_year")) for c in sure}) != 1:
+            sure = []
+        if not sure and any(m.limited() for m in comic_dbs):
+            return "waiting"
+        sure = sure[:1]
+    else:
+        sure = [c for c in found if is_sure(row["title"], authors, c)]
     if not sure:
         _record(cfg, book_id, "unsure")
         return "unsure"
@@ -294,10 +342,16 @@ def fill_book(cfg: Config, book_id: int) -> str:
             with session(cfg.db_path) as con:
                 cover_colour = con.execute("SELECT cover_color FROM books WHERE id = ?", (book_id,)).fetchone()[0]
             break
+    credit = next((c for c in sure if c.get("source") in lookups.COMIC_SOURCES and c.get("link")), None)
+    if filled and credit:
+        with session(cfg.db_path) as con:
+            con.execute("UPDATE books SET details_source = ?, details_link = ? WHERE id = ?",
+                        (credit["source"], credit["link"], book_id))
     if not filled:
         _record(cfg, book_id, "complete")
         return "complete"
-    after = {**patch, **({"cover": cover_colour} if "cover" in filled else {})}
+    after = {**patch, **({"cover": cover_colour} if "cover" in filled else {}),
+             **({"details_link": credit["link"]} if credit else {})}
     _record(cfg, book_id, "filled", tries=tries + 1, sources=sources, filled=filled, previous=previous, after=after)
     activity.note(cfg, "books.filled", "filled in the details of", book_id=book_id,
                   details={"fields": filled})
@@ -335,6 +389,8 @@ def undo(cfg: Config, book_id: int, by=None) -> None:
                 if field == "series":
                     columns["series_index"] = previous.get("series_index")
                     freed.add("series_index")
+        if after.get("details_link") and row["details_link"] == after["details_link"]:
+            columns.update(details_source="", details_link="")
         if "cover" in after and row["has_cover"] and row["cover_color"] == after["cover"]:
             remove_cover(cfg, book_id)
             columns.update(has_cover=0, cover_color=None)

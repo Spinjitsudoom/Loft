@@ -309,6 +309,9 @@ MIGRATIONS = [
     # 0.2.2: where a book came from when it isn't a file ('librivox'), and its id there. '' is the library's own.
     ("books", "source", "TEXT NOT NULL DEFAULT ''"),
     ("books", "source_id", "TEXT"),
+    # 0.2.2: the comic database a book's details came from, and the issue's page there (Comic Vine asks for a link).
+    ("books", "details_source", "TEXT NOT NULL DEFAULT ''"),
+    ("books", "details_link", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 # Made after the columns above exist (SCHEMA runs first, on databases that don't have them yet).

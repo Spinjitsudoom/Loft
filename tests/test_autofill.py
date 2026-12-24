@@ -272,3 +272,125 @@ def test_first_comic_source_requeues_unsure_comics(cfg, add, monkeypatch):
         con.execute("UPDATE autofill SET state = 'unsure' WHERE book_id = ?", (comic,))
     libsettings.update_library(cfg, {"metron_user": "reader", "metron_password": "s3cret-pass"})
     assert state(cfg, comic) == "unsure"
+
+
+PINOCCHIO_FILE = "The Wonderful Adventures of Pinocchio -- Four Color, Volume 2, 1962 mar -- Dell.cbz"
+
+
+def cv(title, series, number, year, publisher="Dell", source="Comic Vine", **more):
+    return {"key": "", "source": source, "title": title, "authors": ["Chase Craig"], "series": series,
+            "series_index": float(number), "published": f"{year}-03", "publisher": publisher, "language": "",
+            "isbn": "", "tags": [], "description": "Adapted from the film.", "cover_url": None, "cover_year": year,
+            "link": f"https://comicvine.gamespot.com/issue/4000-{number}/", **more}
+
+
+@pytest.fixture
+def comic_db(monkeypatch):
+    from loft import comicvine, metron
+    monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
+    monkeypatch.setattr(metron, "key", lambda cfg: ("", ""))
+    comicvine._limited_until = 0.0
+    metron._limited_until = 0.0
+    yield
+    comicvine._limited_until = 0.0
+
+
+def comic_book(cfg, add, title, file_name=None, **values):
+    import zipfile
+    bid = add(title, authors=["Walt Disney"])
+    path = cfg.books_dirs[0] / (file_name or f"{bid}.cbz")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("page1.png", b"x")
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE book_files SET format = 'cbz', path = ? WHERE book_id = ?", (str(path), bid))
+        if values:
+            con.execute(f"UPDATE books SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?", (*values.values(), bid))
+    autofill._enqueue(cfg)
+    return bid
+
+
+def test_comic_sure_rule():
+    from loft.comicmeta import Hints
+    match = cv("Walt Disney's The Wonderful Adventures of Pinocchio", "Four Color", 1203, 1962)
+    title = "The Wonderful Adventures of Pinocchio"
+    assert autofill.comic_sure(title, Hints(year=1962, publisher="Dell"), match)
+    assert not autofill.comic_sure(title, Hints(), match)                      # nothing else agrees
+    assert not autofill.comic_sure(title, Hints(year=1971), match)             # the year disagrees
+    assert not autofill.comic_sure(title, Hints(year=1962, publisher="Gold Key"), match)
+    assert not autofill.comic_sure("Uzumaki", Hints(year=1962), match)        # another title
+
+
+def test_pinocchio_fills_from_comic_vine(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [cv("Walt Disney's Pinocchio", "Four Color", 92, 1945),
+                        cv("Walt Disney's The Wonderful Adventures of Pinocchio", "Four Color", 1203, 1962)]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE, published="1939")
+    assert autofill.fill_book(cfg, bid) == "filled"
+    b = book(cfg, bid)
+    assert (b["series"], b["series_index"], b["publisher"], b["published"]) == ("Four Color", 1203.0, "Dell", "1939")
+    assert b["details_source"] == "Comic Vine" and b["details_link"].startswith("https://comicvine.gamespot.com/")
+
+
+def test_common_title_without_hints_stays_unsure(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [cv("Batman", "Batman", 1, 1940, publisher="DC"), cv("Batman", "Batman", 1, 2016, publisher="DC")]
+    bid = comic_book(cfg, add, "Batman")
+    assert autofill.fill_book(cfg, bid) == "unsure"
+
+
+def test_disagreeing_year_is_not_sure(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [cv("The Wonderful Adventures of Pinocchio", "Four Color", 1203, 1971)]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE)
+    assert autofill.fill_book(cfg, bid) == "unsure"
+
+
+def test_book_sources_dont_fill_comics_once_a_comic_source_is_set(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [c("The Wonderful Adventures of Pinocchio", ["Carlo Collodi"], source="Open Library",
+                          description="The novel.", published="1883")]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE)
+    assert autofill.fill_book(cfg, bid) == "unsure"
+    assert book(cfg, bid)["description"] == ""
+
+
+def test_without_comic_sources_comics_keep_todays_rule(cfg, add, online):
+    _, answers = online
+    answers["found"] = [c("Uzumaki", ["Walt Disney"], source="Open Library", description="Spirals.")]
+    bid = comic_book(cfg, add, "Uzumaki")
+    assert autofill.fill_book(cfg, bid) == "filled"
+    assert book(cfg, bid)["description"] == "Spirals."
+
+
+def test_limited_source_leaves_comics_waiting(cfg, add, online, comic_db, monkeypatch):
+    import time as _time
+    from loft import comicvine
+    first, second = comic_book(cfg, add, "Saga"), comic_book(cfg, add, "Paper Girls")
+    novel = add("Uzumaki", authors=["Junji Ito"])
+    asked = []
+
+    def search(c, **q):
+        asked.append(q["title"])
+        if q.get("comic"):
+            comicvine._limited_until = _time.time() + 3600
+            raise comicvine.Limited("limited")
+        return [dict(MATCH)]
+
+    monkeypatch.setattr(lookups, "search", search)
+    autofill._enqueue(cfg)
+    autofill.run(cfg, pause=0)
+    with session(cfg.db_path) as con:
+        rows = {r["book_id"]: (r["state"], r["tries"]) for r in con.execute("SELECT * FROM autofill")}
+    assert rows[first] == ("waiting", 0) and rows[second] == ("waiting", 0)
+    assert rows[novel][0] == "filled"
+    assert asked.count("Paper Girls") == 0
+
+
+def test_undo_clears_the_credit(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [cv("The Wonderful Adventures of Pinocchio", "Four Color", 1203, 1962)]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE)
+    autofill.fill_book(cfg, bid)
+    autofill.undo(cfg, bid)
+    b = book(cfg, bid)
+    assert (b["details_source"], b["details_link"], b["series"]) == ("", "", "")
