@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.2rc6 (2026-12-23, test build)
+## 0.2.2rc7 (2026-12-24, test build)
 
 - A calmer home page: Continue, then "From your shelves today" (one unstarted book a day from your
   shelves, then the next in a series you've read from, then anything; Another pick cycles) beside
