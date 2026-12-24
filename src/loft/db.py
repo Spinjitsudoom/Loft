@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS books (
     locked       TEXT NOT NULL DEFAULT '[]',   -- JSON list of fields the admin set; scans leave them alone
     title_from_name INTEGER,                   -- 1 when the title was made from the file's name (NULL: not known yet)
     source       TEXT NOT NULL DEFAULT '',     -- '' for the library's own books; 'librivox' for a kept recording
-    source_id    TEXT                          -- its id there (the archive.org item)
+    source_id    TEXT,                         -- its id there (the archive.org item)
+    details_source TEXT NOT NULL DEFAULT '',   -- 'Comic Vine' or 'Metron' when a comic's details came from one
+    details_link   TEXT NOT NULL DEFAULT ''    -- that issue's page there (Comic Vine asks for a link back)
 );
 CREATE INDEX IF NOT EXISTS books_added ON books(added_at);
 CREATE INDEX IF NOT EXISTS books_series ON books(series);
