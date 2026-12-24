@@ -54,6 +54,11 @@ def _names(path: Path, kind: str | None) -> list[str]:
     raise ComicError(f"{path.name} isn't a comic archive")
 
 
+def member_names(path: Path) -> list[str]:
+    """Every file in the archive."""
+    return _names(path, archive_kind(path))
+
+
 def page_names(path: Path) -> list[str]:
     """The page images, in reading order."""
     try:

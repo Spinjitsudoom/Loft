@@ -38,6 +38,7 @@ class FileMeta:
     series_index: float | None = None
     encrypted: bool = False
     isbn: str = ""
+    tags: list[str] = field(default_factory=list)
     title_from_name: bool = False  # the file had no usable title of its own
 
 
@@ -115,6 +116,9 @@ def read_file_meta(path: Path, fmt: str) -> FileMeta:
             meta = _epub(path)
         elif fmt in KINDLE:
             meta = _kindle(path)
+        elif fmt in ("cbz", "cbr", "cb7"):
+            from . import comicmeta
+            return comicmeta.read(path)[0]  # it falls back to the file name itself
         else:
             return fallback
     except Exception as e:  # damaged files must never stop a scan

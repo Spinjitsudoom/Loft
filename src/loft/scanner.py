@@ -201,7 +201,7 @@ def _loose_book(cfg: Config, con: sqlite3.Connection, book_id: int | None, path:
     outcome = "updated" if book_id else "added"
     book_id = _write_book(con, book_id, title=meta.title, authors=meta.authors, author_sort="", series=meta.series,
                           series_index=meta.series_index, description=meta.description, publisher=meta.publisher,
-                          published=meta.published, language=meta.language, tags=[], calibre_id=None,
+                          published=meta.published, language=meta.language, tags=meta.tags, calibre_id=None,
                           added_at=time.time(), title_from_name=meta.title_from_name)
     _set_cover(cfg, con, book_id, image)
     _upsert_file(con, book_id, path, f, root)
@@ -350,9 +350,51 @@ def scan(cfg: Config) -> ScanResult:
             con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         (REPORT_KEY, json.dumps(report)))
             _log_scan(con, report, added_books, removed_books)
+    read_comics_once(cfg)
     result = ScanResult(report["added"], report["updated"], report["removed"])
     log.info("Scan finished: %s added, %s updated, %s removed", result.added, result.updated, result.removed)
     return result
+
+
+COMICS_READ = "comic_details_read"   # meta key: comics already in the library had their files read again
+
+
+def read_comics_once(cfg: Config) -> int:
+    """Once, after the update that taught Loft to read ComicInfo.xml and comic file names: every
+    comic already in the library gets what its file says, in fields that are empty and not locked."""
+    from .comicmeta import read
+    with session(cfg.db_path) as con:
+        if con.execute("SELECT 1 FROM meta WHERE key = ?", (COMICS_READ,)).fetchone():
+            return 0
+        rows = con.execute("SELECT b.id, f.path FROM books b JOIN book_files f ON f.book_id = b.id "
+                           "WHERE b.source = '' AND f.format IN ('cbz', 'cbr', 'cb7') GROUP BY b.id").fetchall()
+    changed = 0
+    for row in rows:
+        path = Path(row["path"])
+        if not path.is_file():
+            continue
+        meta, _ = read(path)
+        with session(cfg.db_path) as con:
+            book = con.execute("SELECT * FROM books WHERE id = ?", (row["id"],)).fetchone()
+            if book is None:
+                continue
+            locked = locked_fields(con, row["id"])
+            values = {"authors": json.dumps(meta.authors) if meta.authors else None,
+                      "series": meta.series, "series_index": meta.series_index, "description": meta.description,
+                      "publisher": meta.publisher, "published": meta.published, "language": meta.language,
+                      "tags": json.dumps(meta.tags) if meta.tags else None}
+            empty = lambda c: book[c] in (None, "", "[]")  # noqa: E731
+            sets = {c: v for c, v in values.items() if v not in (None, "") and c not in locked and empty(c)}
+            if "series_index" in sets and ("series" in locked or (not empty("series") and "series" not in sets)):
+                sets.pop("series_index")  # a number only goes with the series it belongs to
+            if not sets:
+                continue
+            con.execute(f"UPDATE books SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?", (*sets.values(), row["id"]))
+            index_book(con, row["id"])
+            changed += 1
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", (COMICS_READ, str(time.time())))
+    return changed
 
 
 def _log_scan(con: sqlite3.Connection, report: dict, added: list[tuple[int, str]],
