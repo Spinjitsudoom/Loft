@@ -1,7 +1,17 @@
 # Changelog
 
-## 0.2.2rc7 (2026-12-24, test build)
+## 0.2.2rc8 (2026-12-24, test build)
 
+- Comic details from Comic Vine and Metron: for comics, Look up details and autofill ask them first,
+  by the issue's title, or by series and number when Loft knows them. Library settings take a Comic
+  Vine API key and a Metron username and password. Autofill takes a comic match only when the title
+  and the year, number or publisher agree and exactly one issue fits. Book pages credit and link to
+  the source.
+- Comics' own details: ComicInfo.xml inside CBZ, CBR and CB7 files, and file names like
+  `Title -- Series, Volume 2, 1962 mar -- Publisher` or `Series 004 (2016)`, fill empty details when
+  the library is scanned.
+- Picking a match in Look up details now replaces what the match has (authors, series and number,
+  date, publisher, description, language, tags and cover); the title stays, and Save keeps it.
 - A calmer home page: Continue, then "From your shelves today" (one unstarted book a day from your
   shelves, then the next in a series you've read from, then anything; Another pick cycles) beside
   the five newest books, then tiles for your shelves, series (up to 6) and genres (up to 6, skipping
