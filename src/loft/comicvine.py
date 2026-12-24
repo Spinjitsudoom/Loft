@@ -30,6 +30,7 @@ DAY = 86400
 WEEK = 7 * DAY
 DETAILS = 5         # issues whose full details are fetched
 RESULTS = 10
+PER_HOUR = 190      # requests to each kind of resource in an hour; Comic Vine allows 200
 LIMIT_FOR = 3600    # seconds to leave Comic Vine alone after it says the key is limited
 ISSUE_LIST = "id,name,issue_number,cover_date,volume,image,site_detail_url"
 ISSUE_DETAIL = ISSUE_LIST + ",description,deck,person_credits"
@@ -53,6 +54,7 @@ _lock = threading.Lock()
 _last = 0.0
 _limited_until = 0.0
 _cache: dict[tuple, tuple[float, dict]] = {}
+_used: dict[str, list[float]] = {}  # when each kind of resource ("issue", "search"…) was asked, this hour
 
 
 def key(cfg: Config) -> str:
@@ -92,6 +94,13 @@ def _ask(api_key: str, path: str, fresh: bool = False, **params) -> dict:
         if wait > 0:
             time.sleep(wait)
         _last = time.time()
+        kind = path.strip("/").split("/")[0].split("-")[0]
+        used = [t for t in _used.get(kind, []) if t > _last - 3600]
+        if len(used) >= PER_HOUR:
+            _used[kind] = used
+            _limited_until = used[0] + 3600  # rest until the oldest of this hour's requests is an hour old
+            raise Limited(LIMITED)
+        _used[kind] = used + [_last]
         try:
             value = _get(url)
         except urllib.error.HTTPError as e:

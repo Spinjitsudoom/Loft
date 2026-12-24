@@ -12,7 +12,7 @@ import time
 from . import uploads
 from .config import Config
 from .db import session
-from .editing import FIELDS, clean_details
+from .editing import CREDIT, FIELDS, clean_details
 from .notifications import admins, notify
 
 MAX_REASON = 500
@@ -34,7 +34,7 @@ def submit(cfg: Config, user, token: str, details: dict, *, cover_url: str | Non
     info = uploads.draft_info(cfg, token)
     if info.get("submitted"):
         raise ValueError("That’s already been sent for approval")
-    clean = clean_details({k: details.get(k) for k in FIELDS if k in details}, require=True)
+    clean = clean_details({k: details.get(k) for k in (*FIELDS, *CREDIT) if k in details}, require=True)
     with session(cfg.db_path) as con:
         if con.execute("SELECT COUNT(*) FROM submissions WHERE user_id = ? AND status = 'waiting'",
                        (user.id,)).fetchone()[0] >= MAX_WAITING_EACH:

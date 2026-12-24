@@ -22,7 +22,7 @@ from pathlib import Path
 from .config import Config
 from .covers import extract_cover
 from .db import session
-from .editing import FIELDS, clean_details
+from .editing import CREDIT, FIELDS, clean_details
 from .filemeta import read_file_meta, title_from_filename
 from .formats import format_of
 from .libsettings import allow_txt, get_library
@@ -228,7 +228,7 @@ def save(cfg: Config, token: str, details: dict, *, cover_url: str | None = None
     folder = _draft(cfg, token)
     if not approving and json.loads((folder / "draft.json").read_text()).get("submitted"):
         raise ValueError("That was sent for approval; approve or decline it in Approvals")
-    clean = clean_details({k: details.get(k) for k in FIELDS if k in details}, require=True)
+    clean = clean_details({k: details.get(k) for k in (*FIELDS, *CREDIT) if k in details}, require=True)
     full = {"title": "", "authors": [], "series": "", "series_index": None, "description": "", "publisher": "",
             "published": "", "language": "", "tags": [], **clean}
     if not full["series"]:
@@ -265,6 +265,9 @@ def save(cfg: Config, token: str, details: dict, *, cover_url: str | None = None
                                       description=full["description"], publisher=full["publisher"],
                                       published=full["published"], language=full["language"], tags=full["tags"],
                                       calibre_id=None, added_at=time.time(), locked=list(FIELDS))
+                if full.get("details_source"):  # a Comic Vine or Metron match was picked: its credit
+                    con.execute("UPDATE books SET details_source = ?, details_link = ? WHERE id = ?",
+                                (full["details_source"], full.get("details_link") or "", book_id))
                 _set_cover(cfg, con, book_id, image)
                 _upsert_file(con, book_id, saved, _Found(info["format"], st.st_size, st.st_mtime), upload_dir)
                 if right_to_left and info["format"] in pages.READABLE:

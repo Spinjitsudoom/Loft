@@ -3,7 +3,7 @@ import { api, esc, icon, putRaw, seriesLine } from "./api.js";
 import { coverHTML } from "./cover.js";
 import { canRead, shelfHTML, wireShelves } from "./home.js";
 import { clearErrors, detailFields, fillForm, readDetails, showError, showLookup } from "./edit.js";
-import { creditHTML } from "./match.js";
+import { comicHints, creditHTML } from "./match.js";
 import { shelfButtonHTML, wireShelfMenu } from "./shelfmenu.js";
 import { statusButtonHTML, wireStatusMenu } from "./statusmenu.js";
 import { state } from "./main.js";
@@ -335,7 +335,7 @@ function renderEditor(main, b, coversFirst) {
 
   main.querySelector("[data-fill]").addEventListener("click", () => {
     const d = readDetails(form);
-    showLookup(main.querySelector("[data-fill-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id }, async (c) => {
+    showLookup(main.querySelector("[data-fill-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id, hints: comicHints(d) }, async (c) => {
       await fillForm(form, c);
       if (c.cover_url) {
         // The match's cover too, kept with the details when they're saved.
@@ -361,7 +361,7 @@ function renderEditor(main, b, coversFirst) {
   main.querySelector("[data-cover-find]").addEventListener("click", () => {
     const d = readDetails(form);
     coverError.hidden = true;
-    showLookup(main.querySelector("[data-cover-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id }, async (c) => {
+    showLookup(main.querySelector("[data-cover-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id, hints: comicHints(d) }, async (c) => {
       pickedCover = null;
       try { showCover(await api(`/books/${b.id}/cover/lookup`, { method: "POST", body: { url: c.cover_url } })); }
       catch (err) { fail(coverError, err.message); }

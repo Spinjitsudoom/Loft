@@ -313,8 +313,7 @@ def update_library(cfg: Config, patch: dict) -> dict:
     if clean.get("metron_user") and clean.get("online_lookups", current["online_lookups"]):
         from . import metron
         metron.check_account(clean["metron_user"], clean["metron_password"])
-    first_comic_source = not current["comicvine"] and not current["metron"] and \
-        bool(clean.get("comicvine_key") or clean.get("metron_user"))
+    comic_source_saved = bool(clean.get("comicvine_key") or clean.get("metron_user"))
     if "isbndb_key" in clean:
         clean["isbndb_host"] = ""
         if clean["isbndb_key"]:
@@ -324,9 +323,9 @@ def update_library(cfg: Config, patch: dict) -> dict:
     with session(cfg.db_path) as con:
         con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (KEY, json.dumps(stored)))
-    if first_comic_source:
+    if comic_source_saved:
         from . import autofill
-        autofill.requeue_comics(cfg)  # comics nothing was sure of get asked of the comic databases
+        autofill.requeue_comics(cfg)  # comics nothing was sure of are asked again: a new or fixed key
     if "books_dirs" in clean:
         gone = [d for d in current["books_dirs"] if d not in clean["books_dirs"]]
         if gone:

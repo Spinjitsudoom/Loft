@@ -37,3 +37,18 @@ export function creditHTML(book) {
   if (!site || typeof book.details_link !== "string" || !book.details_link.startsWith(site)) return "";
   return `<p class="details-credit"><a href="${esc(book.details_link)}" target="_blank" rel="noreferrer noopener">Details from ${esc(book.details_source)}</a></p>`;
 }
+
+// What the form says about a comic (series, number, year and month, publisher), for Look up details:
+// the admin may just have typed the series and number that tell one issue from another.
+export function comicHints(d) {
+  const h = {};
+  if (d.series) h.series = d.series;
+  if (d.series_index !== null && d.series_index !== undefined && d.series_index !== "") h.number = String(d.series_index);
+  const date = /^(\d{4})(?:-(\d{2}))?/.exec(d.published || "");
+  if (date) {
+    h.year = date[1];
+    if (date[2]) h.month = String(Number(date[2]));
+  }
+  if (d.publisher) h.publisher = d.publisher;
+  return h;
+}

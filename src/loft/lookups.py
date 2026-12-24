@@ -156,7 +156,9 @@ def _together(by_isbn, by_title, title: str):
 
 
 def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", comic: bool = False,
-           lang: str = "", hints: Hints | None = None) -> list[dict]:
+           lang: str = "", hints: Hints | None = None, failed: list | None = None) -> list[dict]:
+    """Matches from every source. `failed`, when given, gets the names of the sources that didn't answer
+    (autofill must know when a comic database failed, even though another source answered)."""
     has_title = bool((title or "").strip())
     by_isbn = len(normal_isbn(isbn)) in (10, 13)
     if not has_title and not by_isbn and not (comic and hints and hints.series):
@@ -177,6 +179,8 @@ def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", co
         results += _ask([ask_anilist])
 
     found = merge_issues([c for _, matches, _ in results for c in _ranked(matches, lang)])
+    if failed is not None:
+        failed.extend(name for name, _, e in results if e)
     if found:
         return found
     failed = [(name, e) for name, _, e in results if e]

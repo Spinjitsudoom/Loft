@@ -37,6 +37,7 @@ def cv(cfg, monkeypatch):
     monkeypatch.setattr(libsettings, "comicvine_key", lambda cfg, stored=None: KEY)
     monkeypatch.setattr(comicvine, "GAP", 0)
     comicvine._cache.clear()
+    comicvine._used.clear()
     comicvine._limited_until = 0.0
     asked = []
     answers = {"search": [OLD_PINOCCHIO, PINOCCHIO], "error": None}
@@ -152,3 +153,14 @@ def test_checking_a_key_really_asks(cfg, cv):
     comicvine.check_key(KEY)
     comicvine.check_key(KEY)
     assert len([p for p, _ in asked if p.endswith("/search/")]) == 2
+
+
+def test_stays_inside_the_hourly_limit(cfg, cv, monkeypatch):
+    asked, _ = cv
+    monkeypatch.setattr(comicvine, "PER_HOUR", 2)
+    comicvine._ask(KEY, "/search/", query="a")
+    comicvine._ask(KEY, "/search/", query="b")
+    n = len(asked)
+    with pytest.raises(comicvine.Limited):
+        comicvine._ask(KEY, "/search/", query="c")
+    assert len(asked) == n and comicvine.limited()

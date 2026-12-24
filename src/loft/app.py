@@ -591,8 +591,11 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                                     month if 1 <= month <= 12 else None, publisher[:300])
             hints = given
             if book:
-                from_file = comicmeta.book_hints(cfg, book)  # what the file says wins over the form
-                hints = comicmeta.Hints(*(getattr(from_file, f) or getattr(given, f) for f in
+                # What the file says first, then what the form says (the admin may have just typed it),
+                # then what's stored.
+                from_file = comicmeta.book_hints(cfg, book, stored=False)
+                stored = comicmeta.book_hints(cfg, book, file=False)
+                hints = comicmeta.Hints(*(getattr(from_file, f) or getattr(given, f) or getattr(stored, f) for f in
                                           ("series", "number", "year", "month", "publisher", "volume")))
         return _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20], hints=hints)
 

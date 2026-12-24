@@ -130,3 +130,24 @@ def test_lookup_route_reads_the_books_file(cfg, client, comic_sources):
     r = client.get(f"/api/lookup?title=The+Wonderful+Adventures+of+Pinocchio&comic=true&book={bid}&year=1939")
     assert r.status_code == 200
     assert comic_sources["Comic Vine"].year == 1962 and comic_sources["Comic Vine"].publisher == "Dell"
+
+
+def test_search_reports_which_sources_failed(cfg, comic_sources, monkeypatch):
+    def broken(*a, **k):
+        raise comicvine.KeyRefused("refused")
+    monkeypatch.setattr(comicvine, "search", broken)
+    failed = []
+    found = lookups.search(cfg, title="Pinocchio", comic=True, failed=failed)
+    assert found and failed == ["Comic Vine"]
+
+
+def test_lookup_route_takes_the_forms_series_and_number(cfg, client, comic_sources):
+    from loft.db import session
+    with session(cfg.db_path) as con:
+        bid = con.execute("INSERT INTO books(title, sort_title, authors, series, added_at, updated_at) "
+                          "VALUES ('Batman', 'b', '[]', 'Old Series', 1, 1)").lastrowid
+        con.execute("INSERT INTO book_files(book_id, path, format, size, mtime, root) VALUES (?, '/none/Batman.cbz', 'cbz', 1, 1, ?)",
+                    (bid, str(cfg.books_dirs[0])))
+    r = client.get(f"/api/lookup?title=Batman&comic=true&book={bid}&series=Batman&number=423")
+    assert r.status_code == 200
+    assert comic_sources["Comic Vine"].series == "Batman" and comic_sources["Comic Vine"].number == "423"

@@ -216,3 +216,11 @@ def test_a_manga_can_be_marked_right_to_left_when_added(cfg, tmp_path):
 def test_books_without_pages_have_no_direction(cfg, tmp_path, make_epub):
     draft = uploads.start(cfg, "Tale.epub", chunks(epub_bytes(tmp_path, make_epub)))
     assert draft["has_pages"] is False
+
+
+def test_a_picked_comic_match_keeps_its_credit(cfg, tmp_path, make_epub):
+    draft = uploads.start(cfg, "Tale.epub", chunks(epub_bytes(tmp_path, make_epub)))
+    bid = uploads.save(cfg, draft["token"], {**DETAILS, "details_source": "Comic Vine",
+                                             "details_link": "https://comicvine.gamespot.com/x/4000-1/"})
+    b = get_book(cfg, bid)
+    assert b["details_source"] == "Comic Vine" and b["details_link"] == "https://comicvine.gamespot.com/x/4000-1/"

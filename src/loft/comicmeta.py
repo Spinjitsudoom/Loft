@@ -157,8 +157,9 @@ def hints(path: Path) -> Hints:
     return read(path)[1]
 
 
-def book_hints(cfg, book_id: int) -> Hints:
-    """A comic book's hints: what its file says, then its stored details filling what's empty."""
+def book_hints(cfg, book_id: int, *, file: bool = True, stored: bool = True) -> Hints:
+    """A comic book's hints: what its file says, then its stored details filling what's empty.
+    `file` or `stored` False leaves that part out."""
     from .db import session
     with session(cfg.db_path) as con:
         row = con.execute("SELECT series, series_index, publisher, published FROM books WHERE id = ?", (book_id,)).fetchone()
@@ -166,7 +167,9 @@ def book_hints(cfg, book_id: int) -> Hints:
                         "ORDER BY id LIMIT 1", (book_id,)).fetchone()
     if row is None or f is None:
         return Hints()
-    h = hints(Path(f["path"])) if Path(f["path"]).is_file() else Hints()
+    h = hints(Path(f["path"])) if file and Path(f["path"]).is_file() else Hints()
+    if not stored:
+        return h
     stored_year = re.match(r"(\d{4})(?:-(\d{2}))?", row["published"] or "")
     if not h.series:
         h.series = row["series"] or ""

@@ -68,6 +68,8 @@ def online(monkeypatch, cfg):
 
     def search(c, **q):
         asked.append(q)
+        if q.get("failed") is not None:
+            q["failed"].extend(answers.get("failed", []))
         value = answers["found"]
         if isinstance(value, Exception):
             raise value
@@ -271,7 +273,11 @@ def test_first_comic_source_requeues_unsure_comics(cfg, add, monkeypatch):
     with session(cfg.db_path) as con:
         con.execute("UPDATE autofill SET state = 'unsure' WHERE book_id = ?", (comic,))
     libsettings.update_library(cfg, {"metron_user": "reader", "metron_password": "s3cret-pass"})
-    assert state(cfg, comic) == "unsure"
+    assert state(cfg, comic) == "waiting"  # a newly saved key or account asks again: it may be a fixed one
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE autofill SET state = 'unsure' WHERE book_id = ?", (comic,))
+    libsettings.update_library(cfg, {"comicvine_key": ""})
+    assert state(cfg, comic) == "unsure"  # removing a key doesn't
 
 
 PINOCCHIO_FILE = "The Wonderful Adventures of Pinocchio -- Four Color, Volume 2, 1962 mar -- Dell.cbz"
@@ -394,3 +400,30 @@ def test_undo_clears_the_credit(cfg, add, online, comic_db):
     autofill.undo(cfg, bid)
     b = book(cfg, bid)
     assert (b["details_source"], b["details_link"], b["series"]) == ("", "", "")
+
+
+def test_failing_comic_source_uses_a_try_not_unsure(cfg, add, online, comic_db):
+    _, answers = online
+    answers["found"] = [c("The Wonderful Adventures of Pinocchio", ["Carlo Collodi"], source="Open Library")]
+    answers["failed"] = ["Comic Vine"]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE)
+    assert autofill.fill_book(cfg, bid) == "waiting"
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT tries FROM autofill WHERE book_id = ?", (bid,)).fetchone()["tries"] == 1
+
+
+def test_numbered_titles_past_nine_can_be_sure():
+    from loft.comicmeta import Hints
+    issue = cv("Chapter Twelve", "Saga", 12, 2013, publisher="Image")
+    assert autofill.comic_sure("Saga #12", Hints("Saga", "12", 2013), issue)
+    assert autofill.comic_sure("Saga 012", Hints("Saga", "12", 2013), issue)
+    assert not autofill.comic_sure("Saga #13", Hints("Saga", "13", 2013), issue)
+
+
+def test_a_title_that_is_only_the_series_needs_the_number_or_month():
+    from loft.comicmeta import Hints
+    issue = cv("Batman", "Batman", 445, 1990, publisher="DC Comics", published="1990-03")
+    assert not autofill.comic_sure("Batman", Hints("Batman", "", 1990, None, "DC Comics"), issue)
+    assert autofill.comic_sure("Batman", Hints("Batman", "445", 1990, None, "DC Comics"), issue)
+    assert autofill.comic_sure("Batman", Hints("Batman", "", 1990, 3, "DC Comics"), issue)
+    assert not autofill.comic_sure("Batman", Hints("Batman", "", 1990, 1, "DC Comics"), issue)

@@ -116,29 +116,42 @@ def is_sure(title: str, authors: list[str], cand: dict) -> bool:
         and f" {series} " in f" {said} "
 
 
+ISSUE_NUMBER = re.compile(r"\s*(?:#\s*|\b(?=0\d))\d+(?:\.\d+)?\s*$")  # "Saga #12", "Saga 012"
+
+
 def comic_sure(title: str, hints: Hints, cand: dict) -> bool:
     """A Comic Vine or Metron issue is this comic: the titles agree, at least one more thing Loft knows
     (number, year within one, publisher) agrees, and nothing Loft knows disagrees."""
-    ours, name = comicmeta.words(title), comicmeta.words(cand.get("title") or "")
-    whole = name | comicmeta.words(cand.get("series") or "")
+    # Loft's own "Series #12" or "Series 012" titles: the number is checked below, not as a word.
+    bare = ISSUE_NUMBER.sub("", title).strip() or title
+    ours, name = comicmeta.words(bare), comicmeta.words(cand.get("title") or "")
+    series_words = comicmeta.words(cand.get("series") or "")
+    whole = name | series_words
     if not ours or not name or not (ours <= whole or name <= ours):
         return False
     agree = disagree = 0
+    number_agrees = month_agrees = False
     if hints.number and cand.get("series_index") is not None:
         try:
             same = float(hints.number) == float(cand["series_index"])
         except ValueError:
             same = False
+        number_agrees = same
         agree, disagree = agree + same, disagree + (not same)
     year = cand.get("cover_year")
     if hints.year and year:
         same = abs(hints.year - year) <= 1
         agree, disagree = agree + same, disagree + (not same)
+        published = re.match(r"(\d{4})-(\d{2})", cand.get("published") or "")
+        if same and hints.month and published:
+            month_agrees = int(published[1]) == hints.year and int(published[2]) == hints.month
     theirs = (cand.get("publisher") or "").casefold()
     if hints.publisher and theirs:
         ours_p = hints.publisher.casefold()
         same = ours_p in theirs or theirs in ours_p
         agree, disagree = agree + same, disagree + (not same)
+    if series_words and ours <= series_words and not (number_agrees or month_agrees):
+        return False  # "Batman" names a whole series: only its number or month says which issue
     return agree >= 1 and disagree == 0
 
 
@@ -267,7 +280,9 @@ def fill_book(cfg: Config, book_id: int) -> str:
     if any(m.limited() for m in comic_dbs):
         return "waiting"  # a comic database is resting: this comic waits for the next pass, no try used
     hints = comicmeta.book_hints(cfg, book_id) if comic else None
-    query = {"title": search_title(row["title"]), "comic": comic, "lang": row["language"] or "en", "hints": hints}
+    failed: list[str] = []
+    query = {"title": search_title(row["title"]), "comic": comic, "lang": row["language"] or "en", "hints": hints,
+             "failed": failed}
     try:
         found = lookups.search(cfg, author=authors[0] if authors else "", **query)
         if not found and authors:
@@ -285,6 +300,11 @@ def fill_book(cfg: Config, book_id: int) -> str:
             sure = []
         if not sure and any(m.limited() for m in comic_dbs):
             return "waiting"
+        if not sure and any(n in lookups.COMIC_SOURCES for n in failed):
+            # A comic database didn't answer (a refused key, or it's down): try again later, not "unsure".
+            state = "unsure" if tries + 1 >= TRIES else "waiting"
+            _record(cfg, book_id, state, tries=tries + 1)
+            return state
         sure = sure[:1]
     else:
         sure = [c for c in found if is_sure(row["title"], authors, c)]

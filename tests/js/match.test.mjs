@@ -1,7 +1,7 @@
 // Picking a match in Look up details (src/loft/web/js/match.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyMatch, creditHTML } from "../../src/loft/web/js/match.js";
+import { applyMatch, comicHints, creditHTML } from "../../src/loft/web/js/match.js";
 
 const FORM = { title: "T", authors: "Walt Disney", series: "", series_index: "", publisher: "", published: "1939",
   language: "", tags: "", description: "", details_source: "", details_link: "" };
@@ -49,4 +49,11 @@ test("creditHTML links to the issue", () => {
   assert.match(html, /Details from Comic Vine/);
   assert.equal(creditHTML({ details_source: "", details_link: "" }), "");
   assert.equal(creditHTML({ details_source: "Comic Vine", details_link: "javascript:alert(1)" }), "");
+});
+
+test("comicHints sends what the form says, leaving out what's empty", () => {
+  assert.deepEqual(comicHints({ series: "Batman", series_index: 423, published: "1988-09", publisher: "DC" }),
+    { series: "Batman", number: "423", year: "1988", month: "9", publisher: "DC" });
+  assert.deepEqual(comicHints({ series: "", series_index: null, published: "1962", publisher: "" }), { year: "1962" });
+  assert.deepEqual(comicHints({ series: "Saga", series_index: 12.5, published: "", publisher: "" }), { series: "Saga", number: "12.5" });
 });

@@ -83,11 +83,11 @@ export function showError(form, message) {
 
 // Matches for a title/author/ISBN, shown in `box`. onPick(candidate) when one is chosen.
 // `comic` (a book shown page by page) asks AniList as well as Open Library.
-export async function showLookup(box, { title = "", author = "", isbn = "", comic = false, book = 0 }, onPick, { covers = false } = {}) {
+export async function showLookup(box, { title = "", author = "", isbn = "", comic = false, book = 0, hints = {} }, onPick, { covers = false } = {}) {
   box.hidden = false;
   box.innerHTML = `<p class="lookup-note">Looking it up…</p>`;
   // Editions in your language (and with a description) come first.
-  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}) });
+  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}), ...(comic ? hints : {}) });
   let found;
   try {
     found = await api(`/lookup?${q}`);
