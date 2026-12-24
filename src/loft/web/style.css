@@ -1405,11 +1405,11 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .genre-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .tile { display: block; border-radius: 8px; }
 .tile-covers { position: relative; display: block; height: 170px; margin-bottom: 12px; }
-.tile-cover { position: absolute; bottom: 0; width: 96px; transition: transform .18s ease; }
-.tile-cover:nth-child(1) { left: 0; transform: rotate(-6deg); z-index: 1; }
+.tile-cover { position: absolute; bottom: 0; width: 96px; transform: rotate(var(--tilt, 0deg)); transition: transform .18s ease; }
+.tile-cover:nth-child(1) { left: 0; --tilt: -6deg; z-index: 1; }
 .tile-cover:nth-child(2) { left: 40px; z-index: 2; }
-.tile-cover:nth-child(3) { left: 80px; transform: rotate(6deg); z-index: 3; }
-.tile:hover .tile-cover:nth-child(2) { transform: translateY(-4px); }
+.tile-cover:nth-child(3) { left: 80px; --tilt: 6deg; z-index: 3; }
+.tile-cover:hover { transform: translateY(-8px) rotate(var(--tilt, 0deg)); }   /* only the cover under the mouse rises; it keeps its place in the fan so the others stay reachable */
 .tile-name { display: block; font-weight: 600; line-height: 1.3; }
 .tile-count { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); }
 .tile-plain { padding: 18px 20px; background: var(--raised); border: 1px solid var(--line); }

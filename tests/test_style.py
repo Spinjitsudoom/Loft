@@ -21,3 +21,10 @@ def test_the_players_slider_has_no_text_box_padding_or_border():
 def test_tile_rows_wrap_on_wide_screens():
     """Review: series and shelf tiles cut off at laptop widths, with no mouse way to scroll to them."""
     assert re.search(r"flex-wrap:\s*wrap", rule(".tile-row"))
+
+
+def test_each_series_cover_lifts_on_its_own():
+    """Hovering a series tile lifted only its middle cover; each cover should lift when it's the one under the mouse."""
+    assert ".tile:hover .tile-cover" not in CSS
+    lift = rule(".tile-cover:hover")
+    assert "translateY(" in lift and "rotate(var(--tilt" in lift
