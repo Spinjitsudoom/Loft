@@ -222,6 +222,8 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
         "rating": rating,
         "loan": loan,
         "source": row["source"],
+        "details_source": row["details_source"],
+        "details_link": row["details_link"],
         "audio": audio,   # an audiobook's chapters and your place in it; False for a book to read
     }
 

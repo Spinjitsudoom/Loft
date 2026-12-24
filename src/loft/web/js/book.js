@@ -2,7 +2,8 @@
 import { api, esc, icon, putRaw, seriesLine } from "./api.js";
 import { coverHTML } from "./cover.js";
 import { canRead, shelfHTML, wireShelves } from "./home.js";
-import { clearErrors, detailFields, fillEmpty, readDetails, showError, showLookup } from "./edit.js";
+import { clearErrors, detailFields, fillForm, readDetails, showError, showLookup } from "./edit.js";
+import { creditHTML } from "./match.js";
 import { shelfButtonHTML, wireShelfMenu } from "./shelfmenu.js";
 import { statusButtonHTML, wireStatusMenu } from "./statusmenu.js";
 import { state } from "./main.js";
@@ -174,6 +175,7 @@ export async function renderBook(main, id, params = new URLSearchParams()) {
       <p class="form-error" data-book-error role="alert" hidden></p>
       ${paragraphs ? `<div class="description">${paragraphs}</div>` : ""}
       ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
+      ${creditHTML(b)}
       ${b.tags.length ? `<ul class="tags">${b.tags.map((t) => `<li>${link("tag", t)}</li>`).join("")}</ul>` : ""}
       ${audio ? `<section class="chapters" aria-labelledby="chapters-head"><h2 id="chapters-head">Chapters</h2>
         <ol class="ch-list" data-chapters>${chapterListHTML(audio, currentTrack(b))}</ol>
@@ -308,6 +310,7 @@ function renderEditor(main, b, coversFirst) {
 
   const form = main.querySelector(".edit-form");
   const formError = main.querySelector("[data-form-error]");
+  let pickedCover = null;  // a picked match's cover, kept on Save
   const coverError = main.querySelector("[data-cover-error]");
   const fail = (box, message) => { box.textContent = message; box.hidden = false; };
   const comic = b.files.some((f) => f.layout);  // shown page by page: worth asking AniList too
@@ -321,6 +324,7 @@ function renderEditor(main, b, coversFirst) {
     try {
       const changed = changedDetails(b, readDetails(form));
       if (Object.keys(changed).length) await api(`/books/${b.id}`, { method: "PATCH", body: changed });
+      if (pickedCover) await api(`/books/${b.id}/cover/lookup`, { method: "POST", body: { url: pickedCover } });
       location.hash = back;
     } catch (err) {
       const left = showError(form, err.message);
@@ -331,8 +335,14 @@ function renderEditor(main, b, coversFirst) {
 
   main.querySelector("[data-fill]").addEventListener("click", () => {
     const d = readDetails(form);
-    showLookup(main.querySelector("[data-fill-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic }, async (c) => {
-      await fillEmpty(form, c);
+    showLookup(main.querySelector("[data-fill-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id }, async (c) => {
+      await fillForm(form, c);
+      if (c.cover_url) {
+        // The match's cover too, kept with the details when they're saved.
+        pickedCover = c.cover_url;
+        main.querySelector("[data-cover]").innerHTML = `<img class="picked-cover" src="${esc(c.thumb_url || c.cover_url)}" alt="">
+          <p class="field-hint">This cover is kept when you save.</p>`;
+      }
       main.querySelector("[data-fill-picks]").hidden = true;
     });
   });
@@ -351,7 +361,8 @@ function renderEditor(main, b, coversFirst) {
   main.querySelector("[data-cover-find]").addEventListener("click", () => {
     const d = readDetails(form);
     coverError.hidden = true;
-    showLookup(main.querySelector("[data-cover-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic }, async (c) => {
+    showLookup(main.querySelector("[data-cover-picks]"), { title: searchTitle(d.title), author: d.authors[0] || "", comic, book: b.id }, async (c) => {
+      pickedCover = null;
       try { showCover(await api(`/books/${b.id}/cover/lookup`, { method: "POST", body: { url: c.cover_url } })); }
       catch (err) { fail(coverError, err.message); }
     }, { covers: true });

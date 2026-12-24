@@ -29,6 +29,10 @@ MAX_TAGS, MAX_TAG = 50, 60
 MAX_COVER_BYTES = 20 * 1024 * 1024
 MAX_COVER_PIXELS = 50_000_000
 PUBLISHED = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
+# Where a comic's details came from, for the link back Comic Vine asks for. Not details in their own
+# right: they aren't locked or logged as edits.
+CREDIT = ("details_source", "details_link")
+CREDIT_SOURCES = {"": "", "Comic Vine": "https://comicvine.gamespot.com/", "Metron": "https://metron.cloud/"}
 
 
 def _line(value: str) -> str:
@@ -87,6 +91,11 @@ def clean_details(patch: dict, *, require: bool = False) -> dict:
         raise ValueError("Details must be an object")
     clean: dict = {}
     for key, value in patch.items():
+        if key in CREDIT:
+            if not isinstance(value, str) or len(value) > 500:
+                raise ValueError(f"{key} must be text")
+            clean[key] = value.strip()
+            continue
         if key not in FIELDS:
             raise ValueError(f"Unknown detail {key}")
         if key == "authors":
@@ -112,6 +121,12 @@ def clean_details(patch: dict, *, require: bool = False) -> dict:
             if key == "title" and not value:
                 raise ValueError("title can’t be empty")
             clean[key] = value
+    if "details_source" in clean and clean["details_source"] not in CREDIT_SOURCES:
+        raise ValueError("details_source must be Comic Vine or Metron")
+    if clean.get("details_link"):
+        site = CREDIT_SOURCES.get(clean.get("details_source", ""), "")
+        if not site or not clean["details_link"].startswith(site):
+            raise ValueError("details_link must be that issue’s page on Comic Vine or Metron")
     if require and (not clean.get("title") or not clean.get("authors")):
         raise ValueError("Fill in the title and at least one author")
     return clean
@@ -138,7 +153,7 @@ def edit_book(cfg: Config, book_id: int, patch: dict) -> None:
     with session(cfg.db_path) as con:
         if not con.execute("SELECT 1 FROM books WHERE id = ?", (book_id,)).fetchone():
             raise LookupError(book_id)
-        columns.update(updated_at=time.time(), locked=_lock(con, book_id, clean))
+        columns.update(updated_at=time.time(), locked=_lock(con, book_id, [k for k in clean if k not in CREDIT]))
         sets = ", ".join(f"{k} = ?" for k in columns)
         con.execute(f"UPDATE books SET {sets} WHERE id = ?", (*columns.values(), book_id))
         index_book(con, book_id)

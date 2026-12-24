@@ -140,3 +140,17 @@ def test_edit_routes(client, cfg):
     assert client.patch(f"/api/books/{bid}", json={"title": "Mine"}).status_code == 403
     assert client.put(f"/api/books/{bid}/cover", content=jpg((1, 2, 3))).status_code == 403
     assert client.delete(f"/api/books/{bid}/cover").status_code == 403
+
+
+def test_credit_fields_checked(client):
+    from test_api import book_id
+    bid = book_id(client, "Tale")
+    r = client.patch(f"/api/books/{bid}", json={"details_source": "Comic Vine", "details_link": "https://evil.example/"})
+    assert r.status_code == 400
+    r = client.patch(f"/api/books/{bid}", json={"details_source": "Nowhere", "details_link": ""})
+    assert r.status_code == 400
+    link = "https://comicvine.gamespot.com/x/4000-1/"
+    assert client.patch(f"/api/books/{bid}", json={"details_source": "Comic Vine", "details_link": link}).status_code == 200
+    assert client.patch(f"/api/books/{bid}", json={"description": "Hand-written."}).status_code == 200
+    b = client.get(f"/api/books/{bid}").json()
+    assert (b["details_source"], b["details_link"]) == ("Comic Vine", link)

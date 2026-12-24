@@ -1,7 +1,7 @@
 // A book's details as fields: used in place on the book page (admin) and on each card when adding books.
 // Also the online lookup picker both of them use (Google Books with a key, Open Library, AniList for comics).
 import { api, authorLine, esc } from "./api.js";
-import { seriesFromTitle } from "./titles.js";
+import { applyMatch } from "./match.js";
 
 // "it" → "Italian", in the reader's own language.
 function languageName(code) {
@@ -42,7 +42,9 @@ export function detailFields(d, { required = false } = {}) {
       ${field("published", d.published, { hint: "A year, or a full date" })}
       ${field("language", d.language)}
     </div>
-    ${field("tags", list(d.tags), { hint: "Separate with commas" })}`;
+    ${field("tags", list(d.tags), { hint: "Separate with commas" })}
+    <input type="hidden" name="details_source" value="${esc(d.details_source || "")}">
+    <input type="hidden" name="details_link" value="${esc(d.details_link || "")}">`;
 }
 
 export function readDetails(form) {
@@ -53,6 +55,7 @@ export function readDetails(form) {
     series_index: index === "" ? null : (Number.isFinite(Number(index)) ? Number(index) : index),
     description: form.elements.description.value, publisher: v("publisher"), published: v("published"),
     language: v("language"), tags: split(v("tags")),
+    ...(form.elements.details_source ? { details_source: v("details_source"), details_link: v("details_link") } : {}),
   };
 }
 
@@ -80,11 +83,11 @@ export function showError(form, message) {
 
 // Matches for a title/author/ISBN, shown in `box`. onPick(candidate) when one is chosen.
 // `comic` (a book shown page by page) asks AniList as well as Open Library.
-export async function showLookup(box, { title = "", author = "", isbn = "", comic = false }, onPick, { covers = false } = {}) {
+export async function showLookup(box, { title = "", author = "", isbn = "", comic = false, book = 0 }, onPick, { covers = false } = {}) {
   box.hidden = false;
   box.innerHTML = `<p class="lookup-note">Looking it up…</p>`;
   // Editions in your language (and with a description) come first.
-  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "" });
+  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}) });
   let found;
   try {
     found = await api(`/lookup?${q}`);
@@ -101,35 +104,26 @@ export async function showLookup(box, { title = "", author = "", isbn = "", comi
   box.innerHTML = covers
     ? `<p class="lookup-note">Pick a cover</p><ul class="cover-picks">${found.map((c, i) => `<li><button type="button" data-pick="${i}" aria-label="${esc(c.title)}${c.published ? `, ${esc(c.published)}` : ""}, from ${esc(c.source)}">
         <img src="${esc(c.thumb_url || c.cover_url.replace("-L.jpg", "-M.jpg"))}" alt="" loading="lazy" onerror="this.closest('li').remove()"></button></li>`).join("")}</ul>`
-    : `<p class="lookup-note">Pick the one that matches. Only empty fields are filled.</p><ul class="lookup-list">${found.map((c, i) => `<li><button type="button" data-pick="${i}">
+    : `<p class="lookup-note">Pick the one that matches. Its details go in the form; Save keeps them.</p><ul class="lookup-list">${found.map((c, i) => `<li><button type="button" data-pick="${i}">
         <span class="lookup-cover">${c.cover_url ? `<img src="${esc(c.thumb_url || c.cover_url.replace("-L.jpg", "-S.jpg"))}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>
-        <span class="lookup-text"><strong>${esc(c.title)}</strong><span>${esc(authorLine(c.authors))}${c.series ? ` · ${esc(c.series)}${c.series_index != null ? ` #${esc(String(c.series_index).replace(/\.0$/, ""))}` : ""}` : ""}${c.published ? ` · ${esc(c.published)}` : ""}${c.language ? ` · ${esc(languageName(c.language))}` : ""}</span><span class="lookup-source">From ${esc(c.source)}${c.source !== "Open Library" && !c.description ? " · no description" : ""}</span></span>
+        <span class="lookup-text"><strong>${esc(c.title)}</strong><span>${esc(authorLine(c.authors))}${c.series ? ` · ${esc(c.series)}${c.series_index != null ? ` #${esc(String(c.series_index).replace(/\.0$/, ""))}` : ""}` : ""}${c.published ? ` · ${esc(c.published)}` : ""}${c.language ? ` · ${esc(languageName(c.language))}` : ""}</span><span class="lookup-source">From ${c.link && /^https:\/\/(comicvine\.gamespot\.com|metron\.cloud)\//.test(c.link) ? `<a href="${esc(c.link)}" target="_blank" rel="noreferrer noopener" data-source-link>${esc(c.source)}</a>` : esc(c.source)}${c.source !== "Open Library" && !c.description ? " · no description" : ""}</span></span>
       </button></li>`).join("")}</ul>`;
+  box.querySelectorAll("[data-source-link]").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
   box.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => onPick(found[Number(b.dataset.pick)])));
 }
 
-// Fill only the empty fields from a candidate; its description comes with it (AniList) or is fetched (Open Library).
-export async function fillEmpty(form, c) {
-  const set = (name, value) => {
-    const el = form.elements[name];
-    if (el && !el.value.trim() && value) el.value = value;
-  };
-  set("title", c.title);
-  set("authors", list(c.authors));
-  set("publisher", c.publisher);
-  set("published", c.published);
-  set("language", c.language);
-  set("tags", list(c.tags));
-  // No series yet: the match's own (Hardcover knows them), else read from the title
-  // ("#04 Assassin's Creed - Revelations"), or the match's.
-  const s = c.series ? { series: c.series, index: c.series_index ?? "" }
-    : seriesFromTitle(form.elements.title.value) || seriesFromTitle(c.title);
-  if (s) { set("series", s.series); set("series_index", String(s.index)); }
-  set("description", c.description);
-  if (!form.elements.description.value.trim() && c.key) {
+// Put a picked match in the form: every field it has replaces what's there (see match.js); its
+// description comes with it, or is fetched (Open Library).
+export async function fillForm(form, c) {
+  const names = ["title", "authors", "series", "series_index", "publisher", "published", "language", "tags",
+    "description", "details_source", "details_link"];
+  const values = Object.fromEntries(names.filter((n) => form.elements[n]).map((n) => [n, form.elements[n].value]));
+  const next = applyMatch(values, c);
+  for (const n of Object.keys(values)) form.elements[n].value = next[n] ?? "";
+  if (!c.description && c.key) {
     try {
       const { description } = await api(`/lookup/description?key=${encodeURIComponent(c.key)}`);
-      set("description", description);
+      if (description) form.elements.description.value = description;
     } catch { /* a missing blurb isn't worth an error */ }
   }
 }

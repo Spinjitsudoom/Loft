@@ -1447,3 +1447,10 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
   .ov-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ov-bars { gap: 3px; }
 }
+
+/* ---------- comic details: a picked match's cover, and the credit to Comic Vine or Metron ---------- */
+.picked-cover { display: block; width: 100%; max-width: 240px; border-radius: 4px; box-shadow: 0 10px 24px rgba(0, 0, 0, .45); }
+.details-credit { margin: 14px 0 0; font-size: 13px; color: var(--muted); }
+.details-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.details-credit a:hover { color: var(--brass); }
+.lookup-source a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
