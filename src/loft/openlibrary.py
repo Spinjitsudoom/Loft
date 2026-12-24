@@ -21,7 +21,8 @@ WORKS = "https://openlibrary.org"
 COVER_HOST = "covers.openlibrary.org"
 # host: where its covers live
 COVER_HOSTS = {COVER_HOST: "/b/", "s4.anilist.co": "/file/anilistcdn/", "books.google.com": "/books/content",
-               "assets.hardcover.app": "/", "images.isbndb.com": "/"}
+               "assets.hardcover.app": "/", "images.isbndb.com": "/", "comicvine.gamespot.com": "/a/uploads/",
+               "static.metron.cloud": "/media/"}
 # With the work, the edition that best matches the search (Open Library's "editions" fields): a work
 # lists every edition's publishers and languages, the edition just its own.
 FIELDS = ("key,title,author_name,first_publish_year,publisher,language,subject,isbn,cover_i,"
@@ -156,7 +157,8 @@ def fetch_cover(cfg: Config, url: str) -> bytes:
     folder = COVER_HOSTS.get(parsed.hostname or "")
     if (parsed.scheme != "https" or not folder or not parsed.path.startswith(folder)
             or parsed.port not in (None, 443) or parsed.username):
-        raise ValueError("Covers can only come from Open Library, Google Books, Hardcover, ISBNdb or AniList")
+        raise ValueError("Covers can only come from Open Library, Google Books, Hardcover, ISBNdb, AniList, "
+                         "Comic Vine or Metron")
     _allowed(cfg)
     try:
         return _get(url, MAX_COVER)

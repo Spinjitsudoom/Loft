@@ -31,6 +31,16 @@ LIBRARY_NAME = re.compile(r"^(?P<title>.+?) -- (?P<series>.+?), Volume (?P<vol>\
 SCENE_NAME = re.compile(r"^(?P<series>.+?)(?: v(?P<vol>\d+))? #?(?P<num>\d{1,4}(?:\.\d+)?) \((?P<year>\d{4})\)", re.I)
 
 
+STOPWORDS = {"a", "an", "the", "and", "of", "in", "on", "to", "for", "de", "la", "le", "el", "der", "die", "das",
+             "walt", "disney", "disneys", "s"}
+
+
+def words(text: str) -> set[str]:
+    """The words that tell titles apart ("Walt Disney's" and articles don't)."""
+    t = re.sub(r"['’]s\b", "", (text or "").casefold())
+    return {w for w in re.findall(r"[^\W_]+", t) if w not in STOPWORDS and len(w) > 1}
+
+
 @dataclass
 class Hints:
     series: str = ""

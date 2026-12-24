@@ -130,6 +130,20 @@ def hardcover_token(cfg: Config, stored: dict | None = None) -> str:
     return value if isinstance(value, str) else ""
 
 
+def comicvine_key(cfg: Config, stored: dict | None = None) -> str:
+    value = (_stored(cfg) if stored is None else stored).get("comicvine_key")
+    return value if isinstance(value, str) else ""
+
+
+def metron_account(cfg: Config, stored: dict | None = None) -> tuple[str, str]:
+    """The Metron username and password, or ("", "")."""
+    stored = _stored(cfg) if stored is None else stored
+    user, password = stored.get("metron_user"), stored.get("metron_password")
+    if not isinstance(user, str) or not user or not isinstance(password, str) or not password:
+        return "", ""
+    return user, password
+
+
 def isbndb_key(cfg: Config, stored: dict | None = None) -> tuple[str, str]:
     """The ISBNdb key and the address of the plan it works at (found when it was saved)."""
     stored = _stored(cfg) if stored is None else stored
