@@ -247,3 +247,28 @@ def test_undoing_a_filled_cover_clears_it(cfg, add, online):
     autofill.undo(cfg, bid)
     b = book(cfg, bid)
     assert b["has_cover"] == 0 and b["cover_color"] is None
+
+
+# ---------- comics: Comic Vine and Metron ----------
+
+def _make_comic(cfg, bid):
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE book_files SET format = 'cbz', path = ? WHERE book_id = ?", (f"/b/{bid}.cbz", bid))
+
+
+def test_first_comic_source_requeues_unsure_comics(cfg, add, monkeypatch):
+    from loft import comicvine, libsettings, metron
+    monkeypatch.setattr(comicvine, "check_key", lambda v: None)
+    monkeypatch.setattr(metron, "check_account", lambda u, p: None)
+    comic, novel = add("Pinocchio"), add("Uzumaki")
+    _make_comic(cfg, comic)
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO autofill(book_id, state, tries) VALUES (?, 'unsure', 3), (?, 'unsure', 3)", (comic, novel))
+    libsettings.update_library(cfg, {"comicvine_key": "0123456789abcdef0123456789abcdef01234567"})
+    with session(cfg.db_path) as con:
+        rows = {r["book_id"]: (r["state"], r["tries"]) for r in con.execute("SELECT * FROM autofill")}
+    assert rows[comic] == ("waiting", 0) and rows[novel] == ("unsure", 3)
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE autofill SET state = 'unsure' WHERE book_id = ?", (comic,))
+    libsettings.update_library(cfg, {"metron_user": "reader", "metron_password": "s3cret-pass"})
+    assert state(cfg, comic) == "unsure"

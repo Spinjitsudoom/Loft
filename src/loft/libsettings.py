@@ -25,6 +25,7 @@ SCAN_MINUTES = range(5, 1441)
 API_KEY = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 BACKUP_EVERY = ("day", "week", "off")
 BACKUP_KEEP = (0, 5, 10, 30)
+COMICVINE_KEY = re.compile(r"^[0-9a-fA-F]{40}$")
 SECRET = re.compile(r"^[!-~]{10,4000}$")  # a token or key: printable, no spaces
 
 # The library's sections (its categories, for the stacks), suggested from the tags books have until
@@ -80,6 +81,8 @@ def get_library(cfg: Config) -> dict:
         "google_books": bool(google_books_key(cfg, stored)),  # whether a key is saved, never the key
         "hardcover": bool(hardcover_token(cfg, stored)),
         "isbndb": bool(isbndb_key(cfg, stored)[0]),
+        "comicvine": bool(comicvine_key(cfg, stored)),
+        "metron": bool(metron_account(cfg, stored)[0]),
         "sections": stored["sections"] if isinstance(stored.get("sections"), list) else _suggested_sections(cfg),
         "sections_suggested": not isinstance(stored.get("sections"), list),
     }
@@ -259,6 +262,16 @@ def _clean(patch: dict, current: dict, data_dir: Path | None = None) -> dict:
             if value and not SECRET.match(value):
                 raise ValueError(f"{'That token' if key == 'hardcover_token' else 'That key'} doesn’t look right; "
                                  "copy it again, whole")
+        elif key == "comicvine_key":
+            if not isinstance(value, str):
+                raise ValueError("comicvine_key must be text")
+            value = value.strip()
+            if value and not COMICVINE_KEY.match(value):
+                raise ValueError("That key doesn’t look right; copy it again, whole")
+        elif key in ("metron_user", "metron_password"):
+            if not isinstance(value, str) or len(value) > 200:
+                raise ValueError(f"{key} must be text")
+            value = value.strip() if key == "metron_user" else value
         elif key == "backup_every":
             if value not in BACKUP_EVERY or isinstance(value, bool):
                 raise ValueError("backup_every must be day, week or off")
@@ -274,6 +287,9 @@ def _clean(patch: dict, current: dict, data_dir: Path | None = None) -> dict:
         else:
             raise ValueError(f"Unknown library setting {key}")
         clean[key] = value
+    if ("metron_user" in clean) != ("metron_password" in clean) or \
+            bool(clean.get("metron_user")) != bool(clean.get("metron_password")):
+        raise ValueError("Metron needs a username and a password together")
     dirs = clean.get("books_dirs", current["books_dirs"])
     if "upload_dir" in clean and clean["upload_dir"] not in dirs:
         raise ValueError("upload_dir must be one of the books folders")
@@ -291,6 +307,14 @@ def update_library(cfg: Config, patch: dict) -> dict:
     if clean.get("hardcover_token") and clean.get("online_lookups", current["online_lookups"]):
         from . import hardcover
         hardcover.check_key(clean["hardcover_token"])
+    if clean.get("comicvine_key") and clean.get("online_lookups", current["online_lookups"]):
+        from . import comicvine
+        comicvine.check_key(clean["comicvine_key"])
+    if clean.get("metron_user") and clean.get("online_lookups", current["online_lookups"]):
+        from . import metron
+        metron.check_account(clean["metron_user"], clean["metron_password"])
+    first_comic_source = not current["comicvine"] and not current["metron"] and \
+        bool(clean.get("comicvine_key") or clean.get("metron_user"))
     if "isbndb_key" in clean:
         clean["isbndb_host"] = ""
         if clean["isbndb_key"]:
@@ -300,6 +324,9 @@ def update_library(cfg: Config, patch: dict) -> dict:
     with session(cfg.db_path) as con:
         con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (KEY, json.dumps(stored)))
+    if first_comic_source:
+        from . import autofill
+        autofill.requeue_comics(cfg)  # comics nothing was sure of get asked of the comic databases
     if "books_dirs" in clean:
         gone = [d for d in current["books_dirs"] if d not in clean["books_dirs"]]
         if gone:

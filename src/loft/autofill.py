@@ -134,6 +134,13 @@ def needs_details(row, locked: set[str]) -> bool:
             or not row["has_cover"] or (row["title_from_name"] == 1 and "title" not in locked))
 
 
+def requeue_comics(cfg: Config) -> int:
+    """Comics nothing was sure of are asked again (a comic database has just been set up)."""
+    with session(cfg.db_path) as con:
+        return con.execute("UPDATE autofill SET state = 'waiting', tries = 0 WHERE state = 'unsure' AND book_id IN "
+                           "(SELECT book_id FROM book_files WHERE format IN ('cbz', 'cbr', 'cb7'))").rowcount
+
+
 def _enqueue(cfg: Config) -> None:
     """New books join the queue. The first time, the books already there are put aside instead."""
     with session(cfg.db_path) as con:

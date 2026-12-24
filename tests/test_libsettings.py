@@ -16,7 +16,7 @@ def test_defaults_come_from_config(cfg):
     lib = libsettings.get_library(cfg)
     assert lib == {"name": "", "books_dirs": [str(cfg.books_dirs[0])], "upload_dir": str(cfg.books_dirs[0]),
                    "scan_interval_minutes": cfg.scan_interval_minutes, "allow_txt": False, "online_lookups": True, "auto_lookup": True,
-                   "google_books": False, "hardcover": False, "isbndb": False, "join_requests": False, "check_updates": True, "auto_install": True,
+                   "google_books": False, "hardcover": False, "isbndb": False, "comicvine": False, "metron": False, "join_requests": False, "check_updates": True, "auto_install": True,
                    "backup_every": "day", "backup_dir": "", "backup_keep": 0, "sections": [], "sections_suggested": True}
 
 
@@ -226,3 +226,32 @@ def test_backups_never_go_in_or_around_a_books_folder(cfg):
     for place in (books, books / "inside", books.parent):
         with pytest.raises(ValueError, match="books folder"):
             libsettings.update_library(cfg, {"backup_dir": str(place)})
+
+
+# ---------- Comic Vine and Metron ----------
+
+CV_KEY = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_comicvine_key_checked_and_never_returned(cfg, monkeypatch):
+    from loft import comicvine
+    checked = []
+    monkeypatch.setattr(comicvine, "check_key", checked.append)
+    lib = libsettings.update_library(cfg, {"comicvine_key": CV_KEY})
+    assert checked == [CV_KEY] and lib["comicvine"] is True
+    assert CV_KEY not in repr(lib)
+    with pytest.raises(ValueError, match="doesn’t look right"):
+        libsettings.update_library(cfg, {"comicvine_key": "not a key"})
+    assert libsettings.update_library(cfg, {"comicvine_key": ""})["comicvine"] is False
+
+
+def test_metron_account_saved_together(cfg, monkeypatch):
+    from loft import metron
+    checked = []
+    monkeypatch.setattr(metron, "check_account", lambda u, p: checked.append((u, p)))
+    with pytest.raises(ValueError, match="username and a password"):
+        libsettings.update_library(cfg, {"metron_user": "reader"})
+    lib = libsettings.update_library(cfg, {"metron_user": "reader", "metron_password": "s3cret-pass"})
+    assert checked == [("reader", "s3cret-pass")] and lib["metron"] is True
+    assert "s3cret-pass" not in repr(lib)
+    assert libsettings.update_library(cfg, {"metron_user": "", "metron_password": ""})["metron"] is False

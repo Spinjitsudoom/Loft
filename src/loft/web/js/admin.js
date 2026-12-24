@@ -29,7 +29,23 @@ function scanText(scan) {
 }
 
 // A saved key (or token) is never sent back to the app: only whether there is one.
-const KEY_FIELDS = { google_books: "google_books_key", hardcover: "hardcover_token", isbndb: "isbndb_key" };
+const KEY_FIELDS = { google_books: "google_books_key", hardcover: "hardcover_token", isbndb: "isbndb_key", comicvine: "comicvine_key" };
+// What each form saves: one key, or (Metron) a username and password together.
+const keyPatch = (name, form, remove) => name === "metron"
+  ? { metron_user: remove ? "" : form.elements.user.value.trim(), metron_password: remove ? "" : form.elements.key.value }
+  : { [KEY_FIELDS[name]]: remove ? "" : form.elements.key.value };
+
+function accountForm(isSaved, hint) {
+  return `<div class="key-source"><form class="inline-form" data-key-form="metron" novalidate>
+        <label>Metron username<input name="user" autocomplete="off" spellcheck="false"
+          placeholder="${isSaved ? "Saved. Enter a new one to replace it" : "Your Metron username"}"></label>
+        <label>Password<input name="key" type="password" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" type="submit">Save</button>
+        ${isSaved ? `<button class="btn" type="button" data-key-remove>Remove</button>` : ""}
+      </form>
+      <p class="form-error" data-key-error="metron" role="alert" hidden></p>
+      <p class="field-hint">${hint}</p></div>`;
+}
 
 function keyForm(name, isSaved, label, placeholder, hint) {
   return `<div class="key-source"><form class="inline-form" data-key-form="${name}" novalidate>
@@ -101,6 +117,10 @@ export async function renderAdmin(main) {
         `Hardcover knows which series a book is in and its number, and has descriptions for most modern books. Free: on <a href="https://hardcover.app/account/api" target="_blank" rel="noreferrer noopener">hardcover.app</a>, Settings, Hardcover API, make a key, and paste it here. Tokens expire; make a new one when it does.`)}
       ${keyForm("isbndb", lib.isbndb, "ISBNdb key", "Paste a key to add ISBNdb",
         "ISBNdb is strongest for books with an ISBN: publisher, date and a synopsis for the edition. Its keys come with a paid plan (they start with a trial); when the key stops working, Loft just asks the others.")}
+      ${keyForm("comicvine", lib.comicvine, "Comic Vine key", "Paste a key to add Comic Vine",
+        `Comic Vine knows comics issue by issue: series, number, writers, artists and covers. Free with a Comic Vine account, for personal use: sign in at <a href="https://comicvine.gamespot.com/api/" target="_blank" rel="noreferrer noopener">comicvine.gamespot.com/api</a>, copy your key and paste it here.`)}
+      ${accountForm(lib.metron,
+        `Metron is an open comic database, with the same kind of details. Free: make an account at <a href="https://metron.cloud" target="_blank" rel="noreferrer noopener">metron.cloud</a> and enter it here.`)}
     </section>
 
     <section class="panel" data-sections-panel>
@@ -217,14 +237,14 @@ export async function renderAdmin(main) {
       const button = form.querySelector("[type=submit]");
       button.disabled = true;
       button.textContent = "Checking…";  // the key is tried once before it's kept
-      const ok = await patch({ [KEY_FIELDS[name]]: value }, error);
+      const ok = await patch(keyPatch(name, form, value === ""), error);
       button.disabled = false;
       button.textContent = "Save";
       if (ok) renderAdmin(main);
     };
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (form.elements.key.value.trim()) save(form.elements.key.value);
+      if (form.elements.key.value.trim() && (name !== "metron" || form.elements.user.value.trim())) save(form.elements.key.value);
     });
     form.querySelector("[data-key-remove]")?.addEventListener("click", () => save(""));
   });
