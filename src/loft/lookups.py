@@ -5,6 +5,8 @@
 - Google Books, when the admin has saved a key: the editions themselves (English manga volumes too).
 - ISBNdb, when the admin has saved a key: editions by ISBN, with publisher, date and synopsis.
 - Open Library, always.
+- Comic Vine and Metron, for comics, when the admin has saved a key or an account: issue by issue,
+  steered by what the comic's file says (series, number, year, publisher). Listed first for comics.
 - AniList, for comics (books shown page by page). Any other book asks it only when nothing else
   found anything, so ordinary novels don't send their titles to a manga site.
 
@@ -18,7 +20,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
-from . import anilist, googlebooks, hardcover, isbndb, openlibrary
+from . import anilist, comicvine, googlebooks, hardcover, isbndb, metron, openlibrary
+from .comicmeta import Hints
 from .config import Config
 from .openlibrary import LookupFailed, LookupsOff, normal_isbn
 
@@ -85,6 +88,39 @@ def resembles(title: str, other: str) -> bool:
     return not a or not b or bool(a & b)
 
 
+COMIC_SOURCES = ("Comic Vine", "Metron")
+
+
+def merge_issues(found: list[dict]) -> list[dict]:
+    """The same issue from Comic Vine and Metron is one match: Comic Vine's details, Metron's where
+    Comic Vine has none, and Comic Vine's credit."""
+    out: list[dict] = []
+    by_issue: dict[tuple, dict] = {}
+    for c in found:
+        if c.get("source") not in COMIC_SOURCES or not c.get("series") or c.get("series_index") is None:
+            out.append(c)
+            continue
+        same = (c["series"].casefold(), c["series_index"], c.get("cover_year"))
+        first = by_issue.get(same)
+        if first is None:
+            by_issue[same] = c
+            out.append(c)
+            continue
+        for k, v in c.items():
+            if k not in ("source", "link") and v not in (None, "", []) and first.get(k) in (None, "", []):
+                first[k] = v
+    return out
+
+
+def _comic_sources(cfg: Config, title: str, hints: Hints) -> list[tuple[str, object]]:
+    sources = []
+    if comicvine.key(cfg):
+        sources.append(("Comic Vine", partial(comicvine.search, cfg, title=title, hints=hints)))
+    if metron.key(cfg)[0]:
+        sources.append(("Metron", partial(metron.search, cfg, title=title, hints=hints)))
+    return sources
+
+
 def _sources(cfg: Config, query: dict, *, comic: bool, has_title: bool) -> list[tuple[str, object]]:
     sources = []
     if hardcover.key(cfg):
@@ -120,24 +156,27 @@ def _together(by_isbn, by_title, title: str):
 
 
 def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", comic: bool = False,
-           lang: str = "") -> list[dict]:
+           lang: str = "", hints: Hints | None = None) -> list[dict]:
     has_title = bool((title or "").strip())
     by_isbn = len(normal_isbn(isbn)) in (10, 13)
-    if not has_title and not by_isbn:
+    if not has_title and not by_isbn and not (comic and hints and hints.series):
         raise ValueError("Give a title or an ISBN to look for")
     openlibrary._allowed(cfg)
     query = {"title": title, "author": author, "isbn": isbn}
     ask_anilist = ("AniList", partial(anilist.search, cfg, title=title, author=author))
+    comics = _comic_sources(cfg, title, hints or Hints()) if comic and (has_title or (hints and hints.series)) else []
     first = _sources(cfg, query, comic=comic, has_title=has_title)
     # With an ISBN and a title, both are looked for: the title too, in case the ISBN is another book's.
     second = _sources(cfg, {**query, "isbn": ""}, comic=False, has_title=False) if by_isbn and has_title else []
-    results = _ask(first + second)
+    results = _ask(comics + first + second)
+    comic_results, results = results[:len(comics)], results[len(comics):]
     if second:
         results = _together(results[:len(first)], results[len(first):], title)
+    results = comic_results + results
     if has_title and not comic and not any(found for _, found, _ in results):
         results += _ask([ask_anilist])
 
-    found = [c for _, matches, _ in results for c in _ranked(matches, lang)]
+    found = merge_issues([c for _, matches, _ in results for c in _ranked(matches, lang)])
     if found:
         return found
     failed = [(name, e) for name, _, e in results if e]

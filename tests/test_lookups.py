@@ -60,3 +60,73 @@ def test_titles_that_resemble_each_other():
     assert same("Assassin's Creed: Revelations", "Revelations")
     assert not same("A Fabumouse School Adventure", "Boating in the Sea! Kids Coloring Book")
     assert same("", "Anything")          # nothing to compare with: kept
+
+
+# ---------- comics: Comic Vine and Metron first, steered by the file ----------
+
+from loft import anilist, comicvine, metron  # noqa: E402
+from loft.comicmeta import Hints  # noqa: E402
+
+ISSUE = {"title": "Walt Disney's The Wonderful Adventures of Pinocchio", "authors": ["Chase Craig"], "series": "Four Color",
+         "series_index": 1203.0, "published": "1962-03", "publisher": "Dell", "language": "", "isbn": "", "tags": [],
+         "description": "", "cover_url": None, "cover_year": 1962}
+
+
+@pytest.fixture
+def comic_sources(monkeypatch, sources):
+    seen = {}
+
+    def comic(name, extra):
+        def search(cfg, *, title="", hints=None):
+            seen[name] = hints
+            return [{**ISSUE, **extra, "source": name}]
+        return search
+
+    monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
+    monkeypatch.setattr(metron, "key", lambda cfg: ("u", "p"))
+    monkeypatch.setattr(comicvine, "search", comic("Comic Vine", {"link": "https://comicvine.gamespot.com/x/4000-1/"}))
+    monkeypatch.setattr(metron, "search", comic("Metron", {"description": "From Metron.", "link": "https://metron.cloud/issue/x/"}))
+    monkeypatch.setattr(anilist, "search", lambda cfg, **q: [{**FABUMOUSE, "title": "Pinocchio", "source": "AniList"}])
+    sources[1]["by_title"] = [FABUMOUSE]
+    return seen
+
+
+def test_comic_sources_come_first(cfg, comic_sources, monkeypatch):
+    monkeypatch.setattr(lookups, "merge_issues", lambda found: found)  # see each source's own match
+    found = lookups.search(cfg, title="Pinocchio", comic=True)
+    assert [c["source"] for c in found] == ["Comic Vine", "Metron", "Google Books", "Open Library", "AniList"]
+
+
+def test_not_comic_never_asks_comic_sources(cfg, comic_sources):
+    found = lookups.search(cfg, title="Pinocchio")
+    assert not comic_sources and all(c["source"] not in ("Comic Vine", "Metron") for c in found)
+
+
+def test_same_issue_from_both_is_one(cfg, comic_sources):
+    found = lookups.search(cfg, title="Pinocchio", comic=True)
+    issues = [c for c in found if c.get("series") == "Four Color"]
+    assert len(issues) == 1
+    assert issues[0]["source"] == "Comic Vine" and issues[0]["link"].startswith("https://comicvine")
+    assert issues[0]["description"] == "From Metron."
+
+
+def test_hints_reach_the_comic_sources(cfg, comic_sources):
+    lookups.search(cfg, title="Pinocchio", comic=True, hints=Hints(series="Four Color", year=1962))
+    assert comic_sources["Comic Vine"].year == 1962 and comic_sources["Metron"].series == "Four Color"
+
+
+def test_lookup_route_reads_the_books_file(cfg, client, comic_sources):
+    import zipfile
+    from loft.db import session
+    path = cfg.books_dirs[0] / "Walt Disney" / "The Wonderful Adventures of Pinocchio -- Four Color, Volume 2, 1962 mar -- Dell.cbz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("page1.png", b"x")
+    with session(cfg.db_path) as con:
+        bid = con.execute("INSERT INTO books(title, sort_title, authors, published, added_at, updated_at) "
+                          "VALUES ('The Wonderful Adventures of Pinocchio', 'w', '[]', '1939', 1, 1)").lastrowid
+        con.execute("INSERT INTO book_files(book_id, path, format, size, mtime, root) VALUES (?, ?, 'cbz', 1, 1, ?)",
+                    (bid, str(path), str(cfg.books_dirs[0])))
+    r = client.get(f"/api/lookup?title=The+Wonderful+Adventures+of+Pinocchio&comic=true&book={bid}&year=1939")
+    assert r.status_code == 200
+    assert comic_sources["Comic Vine"].year == 1962 and comic_sources["Comic Vine"].publisher == "Dell"

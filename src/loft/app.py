@@ -24,7 +24,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, fixedpage, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, fixedpage, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -583,8 +583,18 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
 
     @app.get("/api/lookup")
     def lookup(title: str = "", author: str = "", isbn: str = "", comic: bool = False, lang: str = "",
+               series: str = "", number: str = "", year: int = 0, month: int = 0, publisher: str = "", book: int = 0,
                _: User = Depends(current_user)):
-        return _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20])
+        hints = None
+        if comic:
+            given = comicmeta.Hints(series[:300], number[:20], year if 1000 <= year <= 3000 else None,
+                                    month if 1 <= month <= 12 else None, publisher[:300])
+            hints = given
+            if book:
+                from_file = comicmeta.book_hints(cfg, book)  # what the file says wins over the form
+                hints = comicmeta.Hints(*(getattr(from_file, f) or getattr(given, f) for f in
+                                          ("series", "number", "year", "month", "publisher", "volume")))
+        return _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20], hints=hints)
 
     @app.get("/api/lookup/description")
     def lookup_description(key: str = "", _: User = Depends(current_user)):
