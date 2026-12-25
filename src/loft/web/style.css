@@ -1454,3 +1454,51 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .details-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .details-credit a:hover { color: var(--brass); }
 .lookup-source a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- the Inbox page: what Loft couldn't file by itself ---------- */
+.inbox-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
+.inbox-head code { overflow-wrap: anywhere; }
+.inbox-summary { font: 500 17px/1.4 var(--serif); margin: 0 0 6px; }
+.inbox-pace { font-size: 14px; margin: 0 0 8px; }
+.inbox-clear { color: var(--muted); padding: 24px 0; border-top: 1px solid var(--line); }
+.inbox-section { padding: 22px 0; border-top: 1px solid var(--line); }
+.inbox-section h2 { font: 600 20px/1.2 var(--serif); }
+.inbox-other > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+.inbox-other > summary::-webkit-details-marker { display: none; }
+.inbox-other > summary::before { content: "›"; color: var(--muted); font-size: 20px; transition: transform .15s; }
+.inbox-other[open] > summary::before { transform: rotate(90deg); }
+.inbox-cards, .inbox-rows { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 14px; }
+.inbox-card, .inbox-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; padding: 14px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.inbox-row { grid-template-columns: 56px minmax(0, 1fr); padding: 10px 14px; }
+.inbox-cover { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 3px; background: var(--line);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, .35); }
+.inbox-cover.is-blank { display: grid; place-items: center; font-size: 12px; letter-spacing: .04em; color: var(--muted); }
+.inbox-body { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.inbox-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inbox-file { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.inbox-reason { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.inbox-reason a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.inbox-fields { display: flex; flex-wrap: wrap; gap: 10px; }
+.inbox-field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); flex: 1 1 200px; }
+.inbox-field input { width: 100%; }
+.inbox-number, .inbox-year { flex: 0 1 96px; }
+.inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inbox-picked { font-size: 14px; color: var(--brass); }
+.inbox-done { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--muted);
+  border: 1px dashed var(--line); border-radius: 8px; }
+.inbox-done .icon { color: var(--brass); }
+.inbox-done a { color: var(--ink); }
+.badge.is-trouble { color: #e8a48a; border-color: #6a3b2c; }
+.link-button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font: inherit; }
+
+@media (max-width: 600px) {
+  .inbox-card { grid-template-columns: 64px minmax(0, 1fr); gap: 10px 12px; padding: 12px; align-items: start; }
+  .inbox-card .inbox-body { display: contents; }
+  .inbox-card > .inbox-cover { grid-row: 1 / span 2; }
+  .inbox-card .inbox-name, .inbox-card .inbox-reason { grid-column: 2; }
+  .inbox-card .inbox-fields, .inbox-card .inbox-picked, .inbox-card .lookup, .inbox-card .inbox-actions,
+  .inbox-card .form-error { grid-column: 1 / -1; }
+  .inbox-series, .inbox-title, .inbox-authors { flex-basis: 100%; }
+  .inbox-number, .inbox-year { flex: 1 1 40%; }
+}

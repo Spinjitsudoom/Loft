@@ -2,6 +2,7 @@
 // backups and updates.
 import { updatesPanelHTML, wireUpdates } from "./updates.js";
 import { activityLinkHTML } from "./activity.js";
+import { inboxLinkHTML } from "./inbox.js";
 import { overviewHTML } from "./overview.js";
 import { backupsPanelHTML, wireBackups } from "./backups.js";
 import { api, esc, icon } from "./api.js";
@@ -59,9 +60,10 @@ function keyForm(name, isSaved, label, placeholder, hint) {
 }
 
 export async function renderAdmin(main) {
-  const [users, scan, lib, check, joining, sections, waiting, wanted, auto, update, saves, figures] = await Promise.all([api("/users"), api("/scan"),
+  const [users, scan, lib, check, joining, sections, waiting, wanted, auto, update, saves, figures, inboxSummary] = await Promise.all([api("/users"), api("/scan"),
     api("/library"), api("/check"), api("/join-requests"), api("/sections"), api("/submissions"), api("/requests"),
-    api("/autofill"), api("/updates"), api("/backups"), api("/overview").catch(() => null)]);
+    api("/autofill"), api("/updates"), api("/backups"), api("/overview").catch(() => null),
+    api("/inbox?state=need").then((r) => r.summary).catch(() => null)]);
   const autoText = auto.filled.length || auto.unsure.length
     ? [auto.filled.length && `${auto.filled.length} ${auto.filled.length === 1 ? "book" : "books"} filled in`,
       auto.unsure.length && `${auto.unsure.length} without a sure match`].filter(Boolean).join(", ")
@@ -76,6 +78,7 @@ export async function renderAdmin(main) {
     ${figures ? overviewHTML(figures) : ""}
 
     ${activityLinkHTML()}
+    ${inboxLinkHTML(inboxSummary)}
     <a class="check-link ${attention ? "" : "quiet"}" href="#/check">
       ${icon("check")}<span><strong>Library check</strong>
       <span class="muted">${attention ? `${attention} ${attention === 1 ? "thing needs" : "things need"} attention` : "Nothing needs attention"}</span></span>
@@ -161,6 +164,14 @@ export async function renderAdmin(main) {
         <button class="btn" type="button" data-rescan>Rescan now</button>
       </div>
       <p class="muted scan-status" data-scan-status>${scanText(scan)}</p>
+      <h3>Inbox</h3>
+      <form class="inline-form" data-inbox-form novalidate>
+        <label>Inbox folder<input name="path" value="${esc(lib.inbox_dir || "")}" placeholder="/path/to/an/inbox" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" type="submit">Save</button>
+        ${lib.inbox_dir ? `<button class="btn" type="button" data-inbox-off>Turn off</button>` : ""}
+      </form>
+      <p class="field-hint">A folder for batches of books. Loft files what it can work out into the folder uploads go into, and lists the rest on the Inbox page.</p>
+      <p class="form-error" data-inbox-error role="alert" hidden></p>
     </section>
 
     <section class="panel">
@@ -344,6 +355,15 @@ export async function renderAdmin(main) {
       await api("/scan", { method: "POST" }).catch(() => {});
       renderAdmin(main);
     }
+  });
+  const inboxError = main.querySelector("[data-inbox-error]");
+  main.querySelector("[data-inbox-form]").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    inboxError.hidden = true;
+    if (await patch({ inbox_dir: e.target.path.value.trim() }, inboxError)) renderAdmin(main);
+  });
+  main.querySelector("[data-inbox-off]")?.addEventListener("click", async () => {
+    if (await patch({ inbox_dir: "" }, inboxError)) renderAdmin(main);
   });
   main.querySelector("[data-interval]").addEventListener("change", (e) => patch({ scan_interval_minutes: Number(e.target.value) }));
 

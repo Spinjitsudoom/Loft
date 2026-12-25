@@ -73,6 +73,14 @@ def _good_title(title: str, path: Path) -> bool:
     return _usable_name(t) and t.casefold() not in JUNK_TITLES and t != path.stem and not is_hash(t.split(".")[0])
 
 
+def _alone(path: Path) -> bool:
+    """Whether the file is the only one in its folder (so the folder names it, not a whole batch)."""
+    try:
+        return not any(p != path and p.is_file() and not p.name.startswith(".") for p in path.parent.iterdir())
+    except OSError:
+        return False
+
+
 def names(path: Path, inbox: Path, comic: bool) -> list[str]:
     """Where a name may be found, in order: the file's own name (unless a hash or only digits), for a
     comic the name inside its archive, and the folder it sits in inside the inbox."""
@@ -84,7 +92,7 @@ def names(path: Path, inbox: Path, comic: bool) -> list[str]:
         if _usable_name(inner):
             out.append(inner)
     parent = path.parent
-    if parent != inbox and parent.is_relative_to(inbox) and _usable_name(parent.name):
+    if parent != inbox and parent.is_relative_to(inbox) and _usable_name(parent.name) and _alone(path):
         out.append(parent.name)
     seen: list[str] = []
     return [n for n in out if not (n in seen or seen.append(n))]
@@ -230,7 +238,8 @@ def destination(upload_dir: Path, details: dict, comic: bool, fmt: str, volume: 
     title = safe_name(details.get("title") or "", "Untitled")
     series = (details.get("series") or "").strip()
     if comic and series:
-        folder_name = safe_name(f"{series} v{volume}" if volume else series, "Untitled")
+        # "Series v2" only for a later run: volume 1 is the first, and ComicInfo often puts a year there
+        folder_name = safe_name(f"{series} v{volume}" if volume and 2 <= volume <= 99 else series, "Untitled")
         index = details.get("series_index")
         name = f"{folder_name} #{_number_text(index)}" if index is not None else title
         target = upload_dir / folder_name / f"{safe_name(name, 'Untitled')}.{fmt}"
@@ -605,6 +614,7 @@ class Inboxer:
 SECTIONS = {"need": ("need", "lookup", "failed"), "same": ("same",), "copy": ("copy",), "notbook": ("notbook",),
             "cantopen": ("cantopen",)}
 PAGE = 50
+WITH_COVERS = {"epub", "pdf", "cbz", "cbr", "cb7"}   # the kinds Loft reads a cover from
 
 
 def listing(cfg: Config, section: str, page: int = 1) -> dict:
@@ -621,7 +631,8 @@ def listing(cfg: Config, section: str, page: int = 1) -> dict:
                            (*states, PAGE, (page - 1) * PAGE)).fetchall()
     items = [{"id": r["id"], "name": Path(r["path"]).name, "state": r["state"], "fmt": r["fmt"] or "",
               "reason": r["reason"], "guess": json.loads(r["guess"] or "{}"), "hints": json.loads(r["hints"] or "{}"),
-              "same_book": {"id": r["same_book"], "title": r["same_title"]} if r["same_title"] is not None else None}
+              "same_book": {"id": r["same_book"], "title": r["same_title"]} if r["same_title"] is not None else None,
+              "has_cover": (r["fmt"] or "") in WITH_COVERS and r["state"] not in ("notbook", "cantopen")}
              for r in rows]
     return {"summary": summary(cfg), "items": items, "page": page, "pages": max(1, -(-total // PAGE))}
 

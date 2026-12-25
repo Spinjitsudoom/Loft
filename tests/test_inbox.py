@@ -511,3 +511,35 @@ def test_cover_attach_and_copies_routes(cfg, box, client, make_epub):
     assert client.post(f"/api/inbox/{oid}/attach").json() == {"book_id": bid}
     assert client.post(f"/api/inbox/{pid}/copies").status_code == 200
     assert (box / "Copies" / "pic.cbz").is_file()
+
+
+def test_file_it_route_takes_a_comic_without_authors(cfg, box, client):
+    rid = inbox.remember(cfg, comic(box / f"{HASH}.cbz", ["001.png"]), "cbz", state="need")
+    r = client.post(f"/api/inbox/{rid}/file", json={"details": {"title": "Valor #3", "series": "Valor", "series_index": 3},
+                                                    "locked": ["title", "series", "series_index"]})
+    assert r.status_code == 200, r.text
+    assert (cfg.books_dirs[0] / "Valor" / "Valor #003.cbz").is_file()
+
+
+def test_comic_folders_only_name_later_volumes(cfg):
+    up = cfg.books_dirs[0]
+    d = details("Valor #3", [], series="Valor", series_index=3.0)
+    assert inbox.destination(up, d, True, "cbz", volume=1) == up / "Valor" / "Valor #003.cbz"
+    assert inbox.destination(up, d, True, "cbz", volume=1963) == up / "Valor" / "Valor #003.cbz"
+    assert inbox.destination(up, d, True, "cbz", volume=2) == up / "Valor v2" / "Valor v2 #003.cbz"
+
+
+def test_a_batch_folder_is_not_a_name(cfg, box):
+    lone = comic(box / "Valor 003" / f"{HASH}.cbz", ["001.png"])
+    assert "Valor 003" in inbox.names(lone, box, comic=True)
+    many = [comic(box / "batch" / f"{n}{HASH[1:]}.cbz", ["001.png"]) for n in range(3)]
+    assert "batch" not in inbox.names(many[0], box, comic=True)
+
+
+def test_listing_says_which_files_have_a_cover(cfg, box, client):
+    inbox.remember(cfg, comic(box / "pic.cbz", ["001.png"]), "cbz", state="need")
+    other = box / f"{HASH}.azw3"
+    other.write_bytes(b"\0" * 60 + b"BOOKMOBI" + b"\0" * 300)
+    inbox.remember(cfg, other, "azw3", state="need")
+    items = {i["name"]: i["has_cover"] for i in client.get("/api/inbox?state=need").json()["items"]}
+    assert items == {"pic.cbz": True, f"{HASH}.azw3": False}

@@ -460,9 +460,11 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
         if not isinstance(locked, list) or any(f not in editing.FIELDS for f in locked):
             raise HTTPException(400, "Locked fields must be book details")
         try:
-            details = editing.clean_details(body.get("details") or {}, require=True)
+            details = editing.clean_details(body.get("details") or {})
         except ValueError as e:
             raise HTTPException(400, str(e))
+        if not details.get("title"):
+            raise HTTPException(400, "Give it a title (or a series) first")
         book_id = _inbox(inbox.file_one, row_id, details, locked=locked)
         activity.note(cfg, "books.inbox_filed", "filed", user_id=user.id, user_name=user.username, book_id=book_id,
                       details={"after": "from the inbox"})

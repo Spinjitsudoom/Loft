@@ -12,6 +12,7 @@ import "./flow.js";
 import "./fixed.js";
 import { renderSettings } from "./settings.js";
 import { renderActivity } from "./activity.js";
+import { renderInbox } from "./inbox.js";
 import { renderCard } from "./card.js";
 import { applyLook, loadPrefs } from "./prefs.js";
 import * as offline from "./offline.js";
@@ -154,6 +155,7 @@ async function route() {
     else if (page === "settings") await renderSettings(main);
     else if (page === "card") await renderCard(main);
     else if (page === "activity" && state.me.admin) await renderActivity(main, params);
+    else if (page === "inbox" && state.me.admin) await renderInbox(main);
     else if (page === "listen" && state.me.listen) await renderListen(main, params);
     else main.innerHTML = `<div class="empty"><p>There’s nothing here.</p><a class="btn" href="#/">Back to the library</a></div>`;
   } catch (e) {
