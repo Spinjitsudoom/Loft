@@ -143,6 +143,8 @@ LOOSE = [
     ("uwasa_no_midori-kun_v03_ch15_[SW_SL]", Hints("uwasa no midori-kun", "15", None, None, "", 3)),
     ("U.S.Avengers 002 David Nakayama Variant", Hints("U.S.Avengers", "2")),
     ("Valiant 0296 [1968-06-01]", Hints("Valiant", "296", 1968, 6)),
+    ("Valor-03", Hints("Valor", "3")),
+    ("Spider-Man 12", Hints("Spider-Man", "12")),
 ]
 
 
