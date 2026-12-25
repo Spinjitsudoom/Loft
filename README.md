@@ -16,7 +16,8 @@ computer.
 - **Audiobooks.** Search LibriVox's free recordings and listen in Loft, with your place kept.
 - **Details by themselves.** Covers, descriptions, series and authors from Hardcover, Google Books,
   Open Library, Comic Vine and Metron. Drop a whole batch, even files named by a string of letters
-  and numbers, into an inbox folder, and Loft works out what each one is and files it.
+  and numbers, into an inbox folder (or upload it from the Inbox page), and Loft works out what each
+  one is and files it.
 - **Offline.** Download a book and read it with no connection; your place catches up later.
 
 ## Install
@@ -210,9 +211,11 @@ goes away when **Online lookups** are off.
 
 For batches of books, such as a download that brings a thousand files at once, many named by a
 string of letters and numbers. Choose an **Inbox** folder in **Library settings → Books folders**
-(it can't be a books folder or inside one) and copy the whole batch into it.
+(it can't be a books folder or inside one) and copy the whole batch into it. Or send it from the
+**Inbox** page: drop files or whole folders on **Upload to the inbox**, or choose them. Folders keep
+their layout, files go one at a time with a running count, and hidden files are left out.
 
-After each scan, Loft looks at every file that has stopped changing:
+After each scan, and a minute after files arrive, Loft looks at every file that has stopped changing:
 - **What kind it is**, from its first bytes, not its name, so a file with the wrong extension or none
   is filed with the right one. Damaged downloads and kinds Loft can't open yet (DjVu, LIT, CHM) are
   set aside.

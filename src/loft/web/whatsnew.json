@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.2rc11",
+    "date": "2026-12-25",
+    "new": [
+      {
+        "title": "Upload to the inbox",
+        "text": "Send a batch of books to the inbox from the Inbox page: drop files or whole folders, or choose them. Folders keep their layout, files go one at a time with a running count, and the inbox starts sorting them a minute later."
+      }
+    ],
+    "fixed": [
+      "Files copied into the inbox are sorted about a minute after they stop changing, instead of waiting for the next scan."
+    ]
+  },
+  {
     "version": "0.2.2rc10",
     "date": "2026-12-25",
     "new": [

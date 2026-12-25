@@ -1539,3 +1539,18 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .fp-note { min-height: 1.5em; margin: 0; font-size: 14px; color: var(--brass); }
 .fp-note.is-bad { color: #e8a48a; }
 .fp-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+/* ---------- uploading into the inbox ---------- */
+.inbox-upload { margin: 0 0 24px; }
+.inbox-drop { padding: 22px 18px; }
+.inbox-drop .drop-title { font-size: 20px; }
+.inbox-drop .drop-link { font-size: inherit; color: var(--brass); }
+.inbox-up-status { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.inbox-up-status p { margin: 0; }
+.inbox-up-line { font-variant-numeric: tabular-nums; }
+.inbox-up-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.inbox-up-failed summary { cursor: pointer; color: #e8a48a; }
+.inbox-up-failed ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+.inbox-up-failed li { overflow-wrap: anywhere; }
+.inbox-up-actions { display: flex; gap: 8px; }
+.inbox-up-actions:empty { display: none; }

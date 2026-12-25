@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2rc11 (2026-12-25, test build)
+
+- Upload to the inbox: an admin sends files or whole folders into the inbox from the Inbox page.
+  Any kind of file; folders keep their layout; hidden files are left out; one file at a time with a
+  running count, Stop, Carry on and Try again. Each file is written under a hidden name and renamed
+  when complete, never overwrites, and keeps names Windows can store.
+- The inbox comes back by itself a minute after a pass that left files waiting to settle, so new
+  files no longer wait for the next scan.
+
 ## 0.2.2rc10 (2026-12-25, test build)
 
 - Library settings: a Browse… button beside Add a folder, the inbox folder and Back up to opens a folder

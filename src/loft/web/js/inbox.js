@@ -3,6 +3,7 @@
 import { api, esc, icon } from "./api.js";
 import { showLookup } from "./edit.js";
 import { fileBody, itemFields, summaryLine } from "./inboxview.js";
+import { uploadAreaHTML, wireUpload } from "./inboxupload.js";
 
 const OTHERS = [
   ["same", "Already in the library?", "These look like books you already have, in another file. Add one as another file of that book, or set it aside."],
@@ -179,6 +180,7 @@ export async function renderInbox(main) {
         <p class="muted"><code>${esc(s.dir)}</code>, ${s.seen.toLocaleString("en")} ${s.seen === 1 ? "file" : "files"} seen. <a href="#/admin">Library settings</a></p></div>
       <button class="btn" type="button" data-check>Check the inbox now</button>
     </header>
+    ${uploadAreaHTML()}
     ${summaryLine(s) ? `<p class="inbox-summary">${esc(summaryLine(s))}</p>` : ""}
     ${paceHTML(s)}
     ${need ? `<section class="inbox-section" data-list="need"><h2>Need you <span class="muted">(${need.toLocaleString("en")})</span></h2>
@@ -191,6 +193,11 @@ export async function renderInbox(main) {
       <ol class="inbox-rows"></ol><button class="btn" type="button" data-more hidden>Show more</button></details>`).join("")}
   </section>`;
 
+  const page = main.querySelector(".inbox-page");
+  wireUpload(main.querySelector("[data-upload]"), {
+    // once a batch is sent, show what the inbox made of it (if the page is still open)
+    onDone: () => setTimeout(() => { if (document.body.contains(page)) renderInbox(main); }, 4000),
+  });
   const needBox = main.querySelector('[data-list="need"]');
   if (needBox) wireList(needBox, "need", first, s.waiting_for);
   main.querySelectorAll(".inbox-other").forEach((d) => d.addEventListener("toggle", async () => {

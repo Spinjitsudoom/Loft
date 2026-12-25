@@ -60,3 +60,43 @@ export function fileBody(kind, fields, match) {
     : ["title", "authors"];
   return { details, locked };
 }
+
+// ---------- uploading into the inbox ----------
+
+/** A file's path inside the batch: a chosen folder's path, a dropped folder's path, or its name. */
+export function relPath(file) {
+  return String(file.relPath || file.webkitRelativePath || file.name).replace(/\\/g, "/");
+}
+
+/** True when any part of the path is hidden (starts with "."): the inbox ignores those anyway. */
+export function skipHidden(path) {
+  return path.split("/").some((part) => part.startsWith("."));
+}
+
+/** "312 of 1,000 sent, 4.2 of 20 GB" */
+export function progressLine(sent, total, bytesSent, bytesTotal) {
+  const [unit, size] = bytesTotal >= 1e9 ? ["GB", 1e9] : ["MB", 1e6];
+  const n = (b) => (Math.round((b / size) * 10) / 10).toLocaleString("en");
+  return `${sent.toLocaleString("en")} of ${total.toLocaleString("en")} sent, ${n(bytesSent)} of ${n(bytesTotal)} ${unit}`;
+}
+
+/** Every file under dropped files and folders, with its path inside the drop. */
+export async function fromEntries(entries) {
+  const out = [];
+  const walk = async (entry, prefix) => {
+    if (entry.isFile) {
+      const f = await new Promise((ok, bad) => entry.file(ok, bad));
+      f.relPath = prefix + entry.name;
+      out.push(f);
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {   // readEntries gives a folder's entries in batches (100 in Chrome) until it gives none
+        const batch = await new Promise((ok, bad) => reader.readEntries(ok, bad));
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
+      }
+    }
+  };
+  for (const entry of entries) await walk(entry, "");
+  return out;
+}

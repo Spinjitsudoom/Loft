@@ -791,3 +791,15 @@ def test_inbox_upload_admins_only(cfg, box, client):
     sam = member_client(client)
     assert put(sam, "x.epub").status_code == 403
     assert everything(box) == []
+
+
+def test_inboxer_comes_back_for_files_that_were_waiting(cfg, box, make_epub, online, monkeypatch):
+    """A fresh upload waits a moment before it's touched; the inbox then comes back for it by itself."""
+    monkeypatch.setattr(inbox, "SETTLE", 0.5)
+    make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    runner = inbox.Inboxer(cfg)
+    runner.trigger()
+    deadline = time.time() + 8
+    while time.time() < deadline and states(cfg).get(f"{HASH}.epub") != "filed":
+        time.sleep(0.2)
+    assert states(cfg) == {f"{HASH}.epub": "filed"}

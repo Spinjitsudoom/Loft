@@ -727,14 +727,18 @@ class Inboxer:
         self._wake.set()
 
     def _loop(self) -> None:
+        again = None     # when files were left waiting to settle, come back for them by itself
         while True:
-            self._wake.wait()
+            self._wake.wait(timeout=again)
             self._wake.clear()
             self.running = True
+            again = None
             try:
                 counts = run(self.cfg)
                 if counts.get("filed") and self._after:
                     self._after()
+                if counts.get("waiting"):
+                    again = SETTLE + 2
             except Exception:
                 log.exception("Working through the inbox failed")
             finally:

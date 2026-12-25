@@ -46,3 +46,40 @@ test("fileBody keeps a picked match's other details", () => {
   assert.equal(details.details_source, "Comic Vine");
   assert.deepEqual(locked, ["title", "series", "series_index", "published"]);
 });
+
+// ---------- uploading into the inbox ----------
+import { progressLine, relPath, skipHidden } from "../../src/loft/web/js/inboxview.js";
+
+test("relPath keeps a folder path and falls back to the name", () => {
+  assert.equal(relPath({ name: "abc.cbz", webkitRelativePath: "1168000/abc.cbz" }), "1168000/abc.cbz");
+  assert.equal(relPath({ name: "abc.cbz", webkitRelativePath: "", relPath: "drop\\x\\abc.cbz" }), "drop/x/abc.cbz");
+  assert.equal(relPath({ name: "abc.cbz", webkitRelativePath: "" }), "abc.cbz");
+});
+
+test("skipHidden leaves out hidden files and folders", () => {
+  assert.equal(skipHidden("a/.DS_Store"), true);
+  assert.equal(skipHidden(".git/x"), true);
+  assert.equal(skipHidden("a/b.cbz"), false);
+});
+
+test("progressLine counts files and size", () => {
+  assert.equal(progressLine(312, 1000, 4.2e9, 20e9), "312 of 1,000 sent, 4.2 of 20 GB");
+  assert.equal(progressLine(1, 1, 5e5, 5e5), "1 of 1 sent, 0.5 of 0.5 MB");
+});
+
+import { fromEntries } from "../../src/loft/web/js/inboxview.js";
+
+test("fromEntries reads a dropped folder in full, past the browser's batches of 100", async () => {
+  const file = (name) => ({ isFile: true, name, file: (ok) => ok({ name, size: 1 }) });
+  const dir = (name, children) => ({
+    isDirectory: true, name,
+    createReader: () => { let i = 0; return { readEntries: (ok) => { ok(children.slice(i, i + 100)); i += 100; } }; },
+  });
+  const kids = Array.from({ length: 150 }, (_, n) => file(`f${n}.cbz`));
+  const got = await fromEntries([dir("1168000", [...kids, dir("sub", [file("x.epub")])]), file("loose.pdf")]);
+  assert.equal(got.length, 152);
+  assert.equal(got[0].relPath, "1168000/f0.cbz");
+  assert.ok(got.some((f) => f.relPath === "1168000/f149.cbz"));
+  assert.ok(got.some((f) => f.relPath === "1168000/sub/x.epub"));
+  assert.equal(got.at(-1).relPath, "loose.pdf");
+});
