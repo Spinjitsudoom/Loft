@@ -73,3 +73,14 @@ def test_the_release_leaves_out_the_cover_text_packs():
     kinds = {k.strip() for k in m[1].split(",")}
     assert kinds == {"server", "desktop", "android"}
     assert "covertext-${{ matrix.os }}" in job("server")      # the pack is still built and tried in CI
+
+
+def test_the_cover_text_check_runs_the_unpacked_download():
+    s = job("server")
+    step = s[s.index("The cover-text add-on, read by the built server"):]
+    step = step[:step.index("actions/upload-artifact")]
+    assert "shell: bash" in step                      # the same commands on Windows
+    for unpack in ("tar -xzf dist/loft-server-", "ditto -x -k dist/loft-server-", "unpack_archive"):
+        assert unpack in step
+    assert "covertext_smoke.py dist/try/loft-server/loft-server" in step
+    assert "dist/loft-server/loft-server" not in step.replace("dist/try/loft-server/loft-server", "")
