@@ -6,12 +6,17 @@ computer.
 
 **[Website and interactive demo →](https://spinjitsudoom.github.io/my-portfolio/loft.html)**
 
-- **A library that looks like one.** A cover wall at home, and **the stacks**: every book standing
-  spine-out on bookcases, shelved by series, section or author.
+- **A library that looks like one.** A calm home page, and **the stacks**: every book face-out on
+  bookcases, shelved by series, section or author. Tap a cover and its details slide out beside it.
+  Check books out, rate them, and keep a library card.
 - **A reader that turns like paper.** Comics and PDFs page by page, EPUB, Kindle and FB2 laid out
   to your font and size; two pages side by side on wide screens; manga right to left.
 - **For several people.** Each with their own place in each book, bookmarks and shelves. Members can
   submit books (you approve them), ask for books, and talk about each one without spoilers.
+- **Audiobooks.** Search LibriVox's free recordings and listen in Loft, with your place kept.
+- **Details by themselves.** Covers, descriptions, series and authors from Hardcover, Google Books,
+  Open Library, Comic Vine and Metron. Drop a whole batch, even files named by a string of letters
+  and numbers, into an inbox folder, and Loft works out what each one is and files it.
 - **Offline.** Download a book and read it with no connection; your place catches up later.
 
 ## Install
@@ -79,8 +84,8 @@ script), then install `android-lite/build/loft-lite.apk`.
 
 ## On a computer
 
-**Loft for Windows, macOS and Linux** (`desktop/`) is the web app in its own window (Electron),
-like Shelf's. It asks once for the server's address, opens straight onto it after that, and from
+**Loft for Windows, macOS and Linux** (`desktop/`) is the web app in its own window (Electron).
+It asks once for the server's address, opens straight onto it after that, and from
 the second start opens with no connection too, onto your downloaded books. **Change server** is
 in its menu (Alt shows it) and in Your settings. To run it: `cd desktop && npm install &&
 node node_modules/electron/install.js && npm start`; to package it: `npm run dist:linux` (or
@@ -124,19 +129,26 @@ phone keep the app itself for opening offline), run `sudo tailscale serve --bg 4
   listed but can't be opened.
 - Loft **never renames, moves or rewrites your files.** Details you edit are kept in Loft's own
   database and survive rescans. Books added in Loft are saved into the folder you choose, as
-  `Author/Title/file`.
+  `Author/Title/file`. The one exception is the inbox (below): files you put there are moved into
+  that folder once Loft knows what they are.
+- Comics tell Loft about themselves: the `ComicInfo.xml` inside many CBZ and CBR files, and names
+  like `Valor 003 (EC - Aug 1955)` or `Pinocchio -- Four Color, Volume 2, 1962 mar -- Dell`.
 - Calibre libraries are recognised: titles, authors, series and covers come from them once.
 
 ## Finding books
 
-- **Home**: what you're reading, your shelves, what's new, and rows for series and sections.
+- **Home**: the book you're on, then what else you're reading, **From your shelves today** (one
+  book you haven't started, a new one each day) beside the newest books, and tiles for your
+  shelves, series and genres.
 - **Reading status**, each person's own for each book: Want to read, Not started, Reading,
   Incomplete, Abandoned or Finished. Loft keeps it up to date as you read (Incomplete after 15 days
   unread, Abandoned after 30, Finished at the last page); set any of them by hand on the book's page.
   Continue reading shows only what you're reading, and books you stopped get an Incomplete row.
 - **The stacks** (the shelf icon): bookcases shelved by **Series**, **Sections** or **Authors**
   (by surname, with name cards between them), narrowed by reading status, section, author or
-  format. Tap a spine and the book slides out. Switch to **Covers** to see them face-out.
+  format. Tap a cover and its title, author, series, **Read** and **About** slide out beside it.
+  Books with no cover get one from Open Library by themselves.
+- **Ratings**: give a book one to five stars on its page; lists can be sorted by **Highest rated**.
 - **Sections** are the library's categories. Loft suggests them from your books' tags; arrange
   them in **Library settings → Sections** (a book stands in the first section it matches).
 - **Search** finds books from the words you remember, in any order: in titles, series, authors, tags
@@ -156,12 +168,36 @@ phone keep the app itself for opening offline), run `sudo tailscale serve --bg 4
   has the same page settings as comics: reading direction (starting at the book's own), **Arrange
   pages**, splitting pages that hold two printed pages (for books made from scans), and the
   wraparound cover.
+- **Go to page**: tap "Page x of y" (or press G) to jump to any page.
 - Your place and bookmarks follow you between devices.
+
+## Checking out
+
+Opening a book checks it out to you; finishing or abandoning it returns it. Anyone can still read a
+book that's out: the book's page just says who has it. **Check out** and **Return** on the book's
+page do it by hand. **Your library card** (in Your settings) lists what you have out and what
+you've returned.
+
+## Listening
+
+**Listen** (the headphones) searches [LibriVox](https://librivox.org)'s free public-domain
+audiobooks; press **Play** and it starts. Nothing is stored on your server: the audio comes straight
+from archive.org, so listening needs a connection. The player stays along the bottom while you move
+around Loft, with chapters, 15 and 30 second skips, speeds from 0.75× to 2×, a sleep timer and the
+lock-screen controls. Your place is kept on the server, so you can carry on from another device.
+An audiobook you start shows on your shelves, with its own ratings and discussion. The Listen page
+goes away when **Online lookups** are off.
 
 ## Adding and editing books (admins)
 
-- **+ → Add books**: drop files, check the details (from the file, and from Google Books, Open
-  Library or AniList with **Look up details**), save.
+- **+ → Add books**: drop files, check the details (from the file, and with **Look up details**),
+  save. Picking a match puts all its details in the form; the title stays yours.
+- **Look up details** asks Hardcover, Google Books, ISBNdb and Open Library, and AniList for manga.
+  For comics it asks **Comic Vine** and **Metron** first, by the issue's title, or by series and
+  number. Each needs a free key or account, added in Library settings. Details from them are credited
+  on the book's page.
+- **Autofill** looks new books up by themselves and fills in what's missing, only from a match it's
+  sure of.
 - **Edit** on any book's page: details, cover, and for page books their layout.
 - **Library check** (Library settings): books without covers, authors or tags, damaged or
   protected files, possible duplicates, gaps in series. For books with no tags or no cover,
@@ -169,6 +205,27 @@ phone keep the app itself for opening offline), run `sudo tailscale serve --bg 4
   title alone if the author finds nothing), you pick the match, and only what's missing is filled in.
 - **Google Books** needs a free key (Library settings): it knows the editions themselves, like
   English manga volumes with their covers and ISBNs.
+
+## The inbox (admins)
+
+For batches of books, such as a download that brings a thousand files at once, many named by a
+string of letters and numbers. Choose an **Inbox** folder in **Library settings → Books folders**
+(it can't be a books folder or inside one) and copy the whole batch into it.
+
+After each scan, Loft looks at every file that has stopped changing:
+- **What kind it is**, from its first bytes, not its name, so a file with the wrong extension or none
+  is filed with the right one. Damaged downloads and kinds Loft can't open yet (DjVu, LIT, CHM) are
+  set aside.
+- **What book it is**, from the details inside it, the names inside comic archives, its folder's
+  name, and the lookup sources. Loft only files what it's sure of, into the folder uploads go into,
+  as `Author/Title/Title.epub` or `Series/Series #003.cbz`.
+- **Copies** of a file already in the library go to the inbox's own `Copies` folder. Loft never
+  deletes them by itself.
+
+The **Inbox** page (beside Activity in Library settings) lists the rest: fill in a title or series,
+**Look up details**, then **File it**; add a file to a book you already have; move it to Copies; or
+delete it. Comic Vine answers about 40 comics an hour, so a big batch of comics takes a while; the
+page shows how many are waiting.
 
 ## People
 
@@ -178,6 +235,10 @@ phone keep the app itself for opening offline), run `sudo tailscale serve --bg 4
   - **talk about a book** on its page or in the reader. Each message shows where its writer was;
     one from further on than you is blurred until you get there (tap to read it anyway).
 - **Notifications** (the bell): replies, books you asked for arriving, and for admins, what's waiting.
+- **Overview** (top of Library settings, for admins): books, authors, series, people, time spent
+  reading and listening, size on disk, and two weeks of reading and listening, day by day.
+- **Activity** (Library settings): who did what, for a year: sign-ins, new books, edits, loans,
+  ratings and what the inbox filed.
 
 ## Downloads
 
