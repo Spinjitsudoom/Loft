@@ -423,3 +423,91 @@ def test_comics_wait_for_a_resting_database(cfg, box, online, comic_db):
     inbox.run(cfg, now=T + 200)
     assert list(states(cfg).values()) == ["filed"]
     assert not inbox.comics_waiting(cfg)
+
+
+# ---------- routes ----------
+
+def member_client(client):
+    from starlette.testclient import TestClient
+    assert client.post("/api/users", json={"username": "sam", "password": "samsamsam"}).status_code == 200
+    other = TestClient(client.app)
+    assert other.post("/api/login", json={"username": "sam", "password": "samsamsam"}).status_code == 200
+    return other
+
+
+def test_inbox_routes_for_admins_only(cfg, box, client, make_epub):
+    rid = inbox.remember(cfg, make_epub(box / f"{HASH}.epub", title=HASH, author=""), "epub", state="need")
+    sam = member_client(client)
+    assert sam.get("/api/inbox").status_code == 403
+    assert sam.post("/api/inbox/check").status_code == 403
+    assert sam.delete(f"/api/inbox/{rid}").status_code == 403
+    r = client.get("/api/inbox?state=need")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["summary"]["dir"] == str(box) and body["summary"]["counts"] == {"need": 1}
+    assert [i["name"] for i in body["items"]] == [f"{HASH}.epub"]
+    assert client.post("/api/inbox/check").status_code == 202
+
+
+def test_file_it_route_locks_what_was_seen(cfg, box, client, make_epub):
+    rid = inbox.remember(cfg, make_epub(box / f"{HASH}.epub", title=HASH, author=""), "epub", state="need")
+    bad = client.post(f"/api/inbox/{rid}/file", json={"details": {"title": ""}, "locked": []})
+    assert bad.status_code == 400
+    assert client.post(f"/api/inbox/{rid}/file", json={"details": {"title": "Spirit Eyes"},
+                                                       "locked": ["secret"]}).status_code == 400
+    r = client.post(f"/api/inbox/{rid}/file", json={"details": {"title": "Spirit Eyes", "authors": ["Lynn Hones"]},
+                                                    "locked": ["title", "authors"]})
+    assert r.status_code == 200, r.text
+    bid = r.json()["book_id"]
+    assert sorted(json.loads(book_row(cfg, bid)["locked"])) == ["authors", "title"]
+    with session(cfg.db_path) as con:
+        e = con.execute("SELECT * FROM activity WHERE kind = 'books.inbox_filed'").fetchone()
+    assert e["book_id"] == bid and e["text"] == "filed"
+
+
+def test_delete_only_inside_the_inbox(cfg, box, client, make_epub, tmp_path):
+    inside = make_epub(box / "x.epub", title="X", author="Y")
+    rid = inbox.remember(cfg, inside, "epub", state="need")
+    outside = make_epub(tmp_path / "outside.epub", title="X", author="Y")
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO inbox(path, size, mtime, seen_at, state, fmt) VALUES (?, 1, 1, 1, 'need', 'epub')",
+                    (str(outside),))
+        bad = con.execute("SELECT id FROM inbox WHERE path = ?", (str(outside),)).fetchone()["id"]
+    assert client.delete(f"/api/inbox/{bad}").status_code == 400
+    assert client.post(f"/api/inbox/{bad}/copies").status_code == 400
+    assert outside.is_file()
+    assert client.delete(f"/api/inbox/{rid}").status_code == 204
+    assert not inside.exists()
+    assert client.delete(f"/api/inbox/{rid}").status_code == 404
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT text FROM activity WHERE kind = 'books.inbox_deleted'").fetchone()["text"] == \
+            "deleted “x.epub” from the inbox"
+
+
+def test_list_pages(cfg, box, client):
+    for n in range(55):
+        p = box / f"{n:02d}.cbz"
+        p.write_bytes(b"PK")
+        inbox.remember(cfg, p, "cbz", state="need")
+    first = client.get("/api/inbox?state=need").json()
+    assert (len(first["items"]), first["page"], first["pages"]) == (50, 1, 2)
+    second = client.get("/api/inbox?state=need&page=2").json()
+    assert len(second["items"]) == 5
+    assert client.get("/api/inbox?state=nonsense").status_code == 400
+
+
+def test_cover_attach_and_copies_routes(cfg, box, client, make_epub):
+    first = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, first, "epub"), details(), locked=[])
+    pic = comic(box / "pic.cbz", ["001.png"])
+    pid = inbox.remember(cfg, pic, "cbz", state="need")
+    r = client.get(f"/api/inbox/{pid}/cover?w=120")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    other = box / f"{HASH}.azw3"
+    other.write_bytes(b"\0" * 60 + b"BOOKMOBI" + b"\0" * 300)
+    oid = inbox.remember(cfg, other, "azw3", state="same", same_book=bid)
+    listed = client.get("/api/inbox?state=same").json()["items"][0]
+    assert listed["same_book"] == {"id": bid, "title": "Spirit Eyes"}
+    assert client.post(f"/api/inbox/{oid}/attach").json() == {"book_id": bid}
+    assert client.post(f"/api/inbox/{pid}/copies").status_code == 200
+    assert (box / "Copies" / "pic.cbz").is_file()

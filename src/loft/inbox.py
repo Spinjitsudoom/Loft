@@ -197,10 +197,16 @@ def remember(cfg: Config, path: Path, fmt: str | None, *, state: str = "waiting"
 
 
 def _row(cfg: Config, row_id: int) -> dict:
+    """An inbox row whose file is inside the inbox (Loft never moves or deletes anything else)."""
     with session(cfg.db_path) as con:
         r = con.execute("SELECT * FROM inbox WHERE id = ?", (row_id,)).fetchone()
     if r is None:
         raise LookupError("That file isn’t in the inbox any more")
+    folder = libsettings.inbox_dir(cfg)
+    if folder is None:
+        raise ValueError("There’s no inbox set in Library settings")
+    if not Path(r["path"]).resolve().is_relative_to(folder.resolve()):
+        raise ValueError("That file isn’t inside the inbox")
     return dict(r)
 
 
@@ -592,3 +598,66 @@ class Inboxer:
                 log.exception("Working through the inbox failed")
             finally:
                 self.running = False
+
+
+# ---------- the Inbox page ----------
+
+SECTIONS = {"need": ("need", "lookup", "failed"), "same": ("same",), "copy": ("copy",), "notbook": ("notbook",),
+            "cantopen": ("cantopen",)}
+PAGE = 50
+
+
+def listing(cfg: Config, section: str, page: int = 1) -> dict:
+    """One page of a section of the Inbox page, oldest first."""
+    if section not in SECTIONS:
+        raise ValueError("No such section")
+    states = SECTIONS[section]
+    marks = ",".join("?" * len(states))
+    page = max(1, page)
+    with session(cfg.db_path) as con:
+        total = con.execute(f"SELECT COUNT(*) FROM inbox WHERE state IN ({marks})", states).fetchone()[0]
+        rows = con.execute(f"SELECT i.*, b.title AS same_title FROM inbox i LEFT JOIN books b ON b.id = i.same_book "
+                           f"WHERE i.state IN ({marks}) ORDER BY i.mtime, i.id LIMIT ? OFFSET ?",
+                           (*states, PAGE, (page - 1) * PAGE)).fetchall()
+    items = [{"id": r["id"], "name": Path(r["path"]).name, "state": r["state"], "fmt": r["fmt"] or "",
+              "reason": r["reason"], "guess": json.loads(r["guess"] or "{}"), "hints": json.loads(r["hints"] or "{}"),
+              "same_book": {"id": r["same_book"], "title": r["same_title"]} if r["same_title"] is not None else None}
+             for r in rows]
+    return {"summary": summary(cfg), "items": items, "page": page, "pages": max(1, -(-total // PAGE))}
+
+
+def cover_image(cfg: Config, row_id: int, width: int = 240) -> bytes | None:
+    """A JPEG of the file's own cover (a comic's first page), this wide; None when it has none."""
+    import io
+
+    from PIL import Image
+    r = _row(cfg, row_id)
+    if not r["fmt"]:
+        return None
+    try:
+        image = extract_cover(Path(r["path"]), r["fmt"])
+        if not image:
+            return None
+        img = Image.open(io.BytesIO(image))
+        img.load()
+        img = img.convert("RGB")
+    except Exception:
+        return None
+    w = max(40, min(width, 600))
+    img = img.resize((w, max(1, round(img.height * w / img.width))), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=82)
+    return out.getvalue()
+
+
+def delete(cfg: Config, row_id: int) -> str:
+    """Remove an inbox file from the disk (and its row). Returns its name."""
+    r = _row(cfg, row_id)
+    path = Path(r["path"])
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        raise ValueError(f"Couldn’t delete it: {_why(e)}") from None
+    with session(cfg.db_path) as con:
+        con.execute("DELETE FROM inbox WHERE id = ?", (row_id,))
+    return path.name

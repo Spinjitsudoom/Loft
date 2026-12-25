@@ -24,7 +24,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, comicmeta, fixedpage, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, fixedpage, inbox, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -427,6 +427,65 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     def activity_log(before: int | None = None, user: int | None = None, group: str | None = None,
                      _: User = Depends(admin_user)):
         return {**activity.listing(cfg, before=before, user_id=user, group=group), "out_now": loans.out_now(cfg)}
+
+    # ---------- the inbox ----------
+
+    def _inbox(call, *args, **kwargs):
+        try:
+            return call(cfg, *args, **kwargs)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/inbox")
+    def inbox_list(state: str = "need", page: int = 1, _: User = Depends(admin_user)):
+        return _inbox(inbox.listing, state, page)
+
+    @app.post("/api/inbox/check", status_code=202)
+    def inbox_check(_: User = Depends(admin_user)):
+        scanner.inboxer.trigger()
+        return {"ok": True}
+
+    @app.get("/api/inbox/{row_id}/cover")
+    def inbox_cover(row_id: int, w: int = 240, _: User = Depends(admin_user)):
+        image = _inbox(inbox.cover_image, row_id, w)
+        if image is None:
+            raise HTTPException(404, "No cover")
+        return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.post("/api/inbox/{row_id}/file")
+    def inbox_file(row_id: int, body: dict = Body(...), user: User = Depends(admin_user)):
+        locked = body.get("locked") or []
+        if not isinstance(locked, list) or any(f not in editing.FIELDS for f in locked):
+            raise HTTPException(400, "Locked fields must be book details")
+        try:
+            details = editing.clean_details(body.get("details") or {}, require=True)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        book_id = _inbox(inbox.file_one, row_id, details, locked=locked)
+        activity.note(cfg, "books.inbox_filed", "filed", user_id=user.id, user_name=user.username, book_id=book_id,
+                      details={"after": "from the inbox"})
+        return {"book_id": book_id}
+
+    @app.post("/api/inbox/{row_id}/attach")
+    def inbox_attach(row_id: int, user: User = Depends(admin_user)):
+        book_id = _inbox(inbox.attach, row_id)
+        activity.note(cfg, "books.inbox_filed", "added another file to", user_id=user.id, user_name=user.username,
+                      book_id=book_id, details={"after": "from the inbox"})
+        return {"book_id": book_id}
+
+    @app.post("/api/inbox/{row_id}/copies")
+    def inbox_to_copies(row_id: int, _: User = Depends(admin_user)):
+        _inbox(inbox.to_copies, row_id)
+        return {"ok": True}
+
+    @app.delete("/api/inbox/{row_id}", status_code=204)
+    def inbox_delete(row_id: int, user: User = Depends(admin_user)):
+        name = _inbox(inbox.delete, row_id)
+        activity.note(cfg, "books.inbox_deleted", f"deleted “{name}” from the inbox", user_id=user.id,
+                      user_name=user.username)
+        return Response(status_code=204)
 
     @app.get("/api/overview")
     def overview_figures(_: User = Depends(admin_user)):
