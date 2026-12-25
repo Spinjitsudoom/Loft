@@ -95,6 +95,7 @@ def read_member(path: Path, name: str) -> bytes:
 
 
 COVER_NAMES = re.compile(r"cover|^(fc|0+)$", re.I)
+NOT_FRONT = re.compile(r"back|variant|alt|rear|inside|inner|\bbc\b|\bifc\b|\bibc\b", re.I)
 NOT_COVER = re.compile(r"(?<![a-z])(credit|scan|tag|dcp|pyrate|zone|empire)", re.I)   # in the picture's own name
 SMALLEST_COVER = 20 * 1024
 
@@ -103,9 +104,9 @@ def cover_page(path: Path) -> str | None:
     """The page that is the comic's cover, for matching it: one named as the cover, else the first of
     the first three pages that isn't a scanner's credit page or a tiny picture. None if there's none."""
     pages = page_names(path)
-    for name in pages:
+    for name in pages[:3]:
         stem = posixpath.splitext(posixpath.basename(name))[0]
-        if COVER_NAMES.search(stem):
+        if COVER_NAMES.search(stem) and not NOT_FRONT.search(stem):
             return name
     for name in pages[:3]:
         if NOT_COVER.search(posixpath.basename(name)):

@@ -217,3 +217,71 @@ def test_a_sure_name_with_an_uncompared_cover_still_counts(cfg, monkeypatch):
     a = _cand(3, "https://comicvine.gamespot.com/a/3.jpg")
     monkeypatch.setattr(covermatch, "_fetch", lambda url: (_ for _ in ()).throw(OSError("down")))
     assert covermatch.pick(cfg, _jpeg(_art(1)), [a], [a]) == (a, "")
+
+
+# ---------- review fixes ----------
+
+def test_a_plain_picture_has_no_fingerprint():
+    noisy = Image.new("RGB", (600, 900), (128, 128, 128))
+    d = ImageDraw.Draw(noisy)
+    rnd = random.Random(1)
+    for _ in range(400):
+        x, y = rnd.randrange(600), rnd.randrange(900)
+        d.point((x, y), fill=(131, 131, 131))
+    assert covermatch.fingerprint(_jpeg(Image.new("RGB", (600, 900), "white"))) is None
+    assert covermatch.fingerprint(_jpeg(noisy)) is None
+    assert covermatch.fingerprint(_jpeg(_art(1))) is not None
+
+
+def test_placeholder_pictures_are_never_fetched(cfg, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: fetched.append(u) or _jpeg(_art(1)))
+    for url in ("https://comicvine.gamespot.com/a/uploads/scale_medium/11122/111222211/6373148-blank.png",
+                "https://static.metron.cloud/static/site/img/image-not-found.webp"):
+        assert covermatch._print_of(cfg, url) is None
+    assert fetched == []
+
+
+def test_a_blank_placeholder_doesnt_block_a_sure_name(cfg, monkeypatch):
+    a = _cand(3, "https://comicvine.gamespot.com/a/3.jpg")
+    monkeypatch.setattr(covermatch, "_fetch", lambda url: _jpeg(Image.new("RGB", (300, 450), "white")))
+    assert covermatch.pick(cfg, _jpeg(_art(1)), [a], [a]) == (a, "")
+
+
+def test_cover_page_ignores_back_and_variant_covers(tmp_path):
+    big = _big()
+    p = _cbz(tmp_path, {"Saga 001-000.jpg": big, "Saga 001-001.jpg": big, "Saga 001-022.jpg": big,
+                        "zz backcover.jpg": big}, "a.cbz")
+    assert comics.cover_page(p) == "Saga 001-000.jpg"
+    p = _cbz(tmp_path, {"p01.jpg": big, "p02.jpg": big, "p30 variant cover.jpg": big}, "b.cbz")
+    assert comics.cover_page(p) == "p01.jpg"
+
+
+def test_cover_page_named_cover_counts_only_near_the_front(tmp_path):
+    big = _big()
+    pages = {f"p{i:02}.jpg": big for i in range(1, 9)}
+    pages["p09 cover.jpg"] = big
+    assert comics.cover_page(_cbz(tmp_path, pages, "c.cbz")) == "p01.jpg"
+    p = _cbz(tmp_path, {"credits.jpg": big, "p02 cover.jpg": big, "p01.jpg": big}, "d.cbz")
+    assert comics.cover_page(p) == "p02 cover.jpg"
+
+
+def test_a_cover_match_against_the_name_is_not_chosen(cfg, monkeypatch):
+    named, other = _cand(3, "https://comicvine.gamespot.com/a/3.jpg"), _cand(4, "https://comicvine.gamespot.com/a/4.jpg")
+    pics = {named["thumb_url"]: _jpeg(_art(2)), other["thumb_url"]: _jpeg(_art(1))}
+    chosen, why = _pick(cfg, monkeypatch, pics, [named, other], [named])
+    assert chosen is None and why == "Its cover matches Valor #4, but its name says Valor #3"
+
+
+def test_a_cover_match_agreeing_with_the_name_is_chosen(cfg, monkeypatch):
+    named = _cand(3, "https://comicvine.gamespot.com/a/3.jpg")
+    assert _pick(cfg, monkeypatch, {named["thumb_url"]: _jpeg(_art(1))}, [named], [named]) == (named, "")
+
+
+def test_text_searches_need_a_closer_cover(cfg, monkeypatch):
+    a = _cand(3, "https://comicvine.gamespot.com/a/3.jpg")
+    monkeypatch.setattr(covermatch, "compare", lambda *x, **k: {0: 10})
+    assert covermatch.pick(cfg, b"x", [a], [])[0] is a
+    assert covermatch.pick(cfg, b"x", [a], [], match=covermatch.TEXT_MATCH)[0] is None
+    monkeypatch.setattr(covermatch, "compare", lambda *x, **k: {0: covermatch.TEXT_MATCH})
+    assert covermatch.pick(cfg, b"x", [a], [], match=covermatch.TEXT_MATCH)[0] is a

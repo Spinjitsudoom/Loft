@@ -8,6 +8,8 @@ comparison only checks candidates found some other way; it never searches by pic
 from __future__ import annotations
 
 import io
+import re
+import statistics
 import threading
 import time
 import urllib.request
@@ -24,6 +26,9 @@ MATCH = 12       # this close or closer: the same cover (tuned on real covers: c
 DIFFERS = 22     # this far or further: clearly a different cover
 MOST = 6         # candidates compared per comic
 GAP = 4          # two matches: the closest wins only if it's this much closer than the next
+TEXT_MATCH = 8   # a search from cover text alone needs this close (real neighbouring issues came 13 apart)
+PLAIN = 6        # a picture whose small version varies less than this has nothing to compare
+PLACEHOLDER = re.compile(r"blank|not[-_]?found|not[-_]?available|no[-_]?image|placeholder", re.I)
 MAX_PICTURE = 2 * 1024 * 1024
 MAX_COVER = 30 * 1024 * 1024
 TIMEOUT = 10
@@ -78,6 +83,8 @@ def fingerprint(image: bytes) -> int | None:
     except Exception:
         return None
     px = small.tobytes()
+    if statistics.pstdev(px) < PLAIN:
+        return None              # a blank page or a plain "no picture" placeholder
     bits = 0
     for row in range(8):
         for col in range(8):
@@ -92,6 +99,11 @@ def distance(a: int, b: int) -> int:
 def _allowed(url: str) -> bool:
     parts = urlsplit(url or "")
     return parts.scheme == "https" and (parts.hostname or "").lower() in HOSTS
+
+
+def _placeholder(url: str) -> bool:
+    """Comic Vine's and Metron's stand-in pictures for issues with no cover art."""
+    return bool(PLACEHOLDER.search(urlsplit(url or "").path.rsplit("/", 1)[-1]))
 
 
 def _fetch(url: str) -> bytes:
@@ -124,7 +136,7 @@ def _print_of(cfg: Config, url: str) -> int | None:
         row = con.execute("SELECT print FROM cover_prints WHERE url = ?", (url,)).fetchone()
     if row is not None:
         return row["print"] & (2 ** 64 - 1)
-    if not _allowed(url):
+    if not _allowed(url) or _placeholder(url):
         return None
     try:
         found = fingerprint(_fetch(url))
@@ -142,16 +154,18 @@ def _issue(c: dict) -> tuple:
     return ((c.get("series") or c.get("title") or "").casefold(), c.get("series_index"), c.get("cover_year"))
 
 
-def compare(cfg: Config, cover: bytes | None, cands: list[dict], budget: float | None = None) -> dict[int, int]:
+def compare(cfg: Config, cover: bytes | None, cands: list[dict], budget: float | None = None,
+            into: dict | None = None) -> dict[int, int]:
     """How far each comic candidate's cover is from this cover: {index in cands: distance}. Only Comic
     Vine and Metron candidates with a picture, the first MOST different issues; a candidate whose picture
-    couldn't be had is left out. With a budget (seconds), no download starts once it's spent."""
+    couldn't be had is left out. With a budget (seconds), no download starts once it's spent. With into,
+    each distance is put there as soon as it's known (for a caller that stops waiting)."""
+    out: dict[int, int] = {} if into is None else into
     mine = fingerprint(cover) if cover else None
     if mine is None:
-        return {}
+        return out
     started = time.monotonic()
     seen: dict[tuple, int | None] = {}
-    out: dict[int, int] = {}
     for i, c in enumerate(cands):
         if c.get("source") not in COMIC_SOURCES or not c.get("thumb_url"):
             continue
@@ -175,17 +189,22 @@ def _label(c: dict) -> str:
     return f"{c.get('series') or c.get('title') or 'that issue'}{f' #{n}' if n else ''}"
 
 
-def pick(cfg: Config, cover: bytes | None, cands: list[dict], sure: list[dict]) -> tuple[dict | None, str]:
+def pick(cfg: Config, cover: bytes | None, cands: list[dict], sure: list[dict],
+         match: int = MATCH) -> tuple[dict | None, str]:
     """The candidate this comic is, or None, with a reason for the owner ("" when there's nothing to say).
-    One cover match decides; a name-sure issue whose cover clearly differs doesn't count; with no
-    comparison, exactly one name-sure issue decides, as before."""
+    One cover match decides, unless the comic's name points at a different issue; a name-sure issue whose
+    cover clearly differs doesn't count; with no comparison, exactly one name-sure issue decides, as
+    before. A search from cover text alone passes match=TEXT_MATCH."""
     dist = compare(cfg, cover, cands)
-    matches = sorted(((d, i) for i, d in dist.items() if d <= MATCH))
-    if matches:
-        if len(matches) == 1 or matches[0][0] + GAP <= matches[1][0]:
-            return cands[matches[0][1]], ""
-        return None, "More than one cover matches"
     issues = {_issue(c) for c in sure}
+    matches = sorted(((d, i) for i, d in dist.items() if d <= match))
+    if matches:
+        if len(matches) > 1 and matches[0][0] + GAP > matches[1][0]:
+            return None, "More than one cover matches"
+        found = cands[matches[0][1]]
+        if len(issues) == 1 and _issue(found) not in issues:
+            return None, f"Its cover matches {_label(found)}, but its name says {_label(sure[0])}"
+        return found, ""
     if len(issues) != 1:
         return None, ""
     chosen = sure[0]

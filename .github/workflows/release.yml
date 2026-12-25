@@ -246,6 +246,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
+          pattern: "{server,desktop,android}*"    # not the cover-text packs: they're published on their own
           merge-multiple: true
       - name: Publish the release
         env:

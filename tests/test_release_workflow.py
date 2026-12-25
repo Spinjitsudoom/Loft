@@ -63,3 +63,13 @@ def test_windows_setup_takes_a_test_build_version():
     assert '/DFileVersion=' in build
     numbers = re.search(r'FILE_VERSION = re\.match\(r"([^"]+)"', build)
     assert numbers and re.match(numbers[1], "0.2.2rc1")[0] == "0.2.2"
+
+
+def test_the_release_leaves_out_the_cover_text_packs():
+    r = job("release")
+    step = r[r.index("actions/download-artifact"):r.index("Publish the release")]
+    m = re.search(r'pattern: "\{([^}]*)\}\*"', step)
+    assert m, "the release downloads only named artifacts"
+    kinds = {k.strip() for k in m[1].split(",")}
+    assert kinds == {"server", "desktop", "android"}
+    assert "covertext-${{ matrix.os }}" in job("server")      # the pack is still built and tried in CI

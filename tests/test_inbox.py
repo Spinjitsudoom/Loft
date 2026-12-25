@@ -956,6 +956,17 @@ def test_cover_text_alone_never_makes_a_match_sure(cfg, box, online, comic_db, r
     assert found.state == "need" and found.reason == "Its cover says “VALIANT · 28th MARCH, 1964”"
 
 
+def test_cover_text_needs_a_closer_cover_than_a_name(cfg, box, online, comic_db, reads_covers, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    _, answers = online
+    answers["found"] = [issue("Valiant", 477, 1964, thumb_url="https://comicvine.gamespot.com/a/v.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1)))
+    monkeypatch.setattr(covermatch, "distance", lambda a, b: covermatch.TEXT_MATCH + 2)   # a match by a name's rule
+    found = ident(cfg, _pages_only(box, _jpeg(_art(1), quality=95)), box)
+    assert found.state == "need"
+
+
 def test_inbox_lists_what_the_cover_says(cfg, box, online, comic_db, reads_covers, monkeypatch):
     from test_covermatch import _art, _jpeg
     from loft import covermatch

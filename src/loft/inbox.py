@@ -196,7 +196,8 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
         return Identity("lookup", True, guess, hints, reason)
     sure = [] if from_cover else [c for c in cands if c.get("source") in lookups.COMIC_SOURCES
                                   and autofill.comic_sure(guess["title"], hints, c)]
-    chosen, why = covermatch.pick(cfg, covermatch.file_cover(path), cands, sure)
+    chosen, why = covermatch.pick(cfg, covermatch.file_cover(path), cands, sure,
+                                 match=covermatch.TEXT_MATCH if from_cover else covermatch.MATCH)
     if chosen is not None:
         return Identity("sure", True, _from_match(chosen), hints, match=chosen)
     reason = why or reason

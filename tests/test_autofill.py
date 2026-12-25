@@ -494,3 +494,8 @@ def test_autofill_hash_titled_comic_uses_cover_text(cfg, add, online, comic_db, 
     monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(2)))
     bid2 = _covered_comic(cfg, add, "1232114fcf5d3f3465bc97ca214596f0", _jpeg(_art(1), quality=95))
     assert autofill.fill_book(cfg, bid2) == "unsure"          # the text found it, but the cover doesn't match
+    answers["found"] = [cv("Valiant #479", "Valiant", 479, 1966, publisher="IPC", thumb_url="https://comicvine.gamespot.com/a/x.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1)))
+    monkeypatch.setattr(covermatch, "distance", lambda a, b: covermatch.TEXT_MATCH + 2)
+    bid3 = _covered_comic(cfg, add, "3232114fcf5d3f3465bc97ca214596f0", _jpeg(_art(1), quality=95))
+    assert autofill.fill_book(cfg, bid3) == "unsure"          # close, but not close enough for text alone

@@ -716,9 +716,18 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
         if comic and found and (book or (inbox_file and user.admin)):
             # Matches whose cover is this comic's come first. Pictures that take too long are skipped.
             path = autofill._comic_file(cfg, book) if book else inbox.file_path(cfg, inbox_file)
-            cover = covermatch.file_cover(path) if path else None
-            dist = covermatch.compare(cfg, cover, found, budget=3) if cover else {}
-            for i, d in dist.items():
+            dist: dict = {}
+
+            def compare():
+                cover = covermatch.file_cover(path) if path else None
+                if cover:
+                    covermatch.compare(cfg, cover, found, budget=3, into=dist)
+            # The list doesn't wait more than 3 seconds for pictures; a slow one finishes in the background
+            # (and is remembered for next time).
+            worker = threading.Thread(target=compare, daemon=True, name="loft-cover-compare")
+            worker.start()
+            worker.join(timeout=3)
+            for i, d in dict(dist).items():
                 if d <= covermatch.MATCH:
                     found[i]["cover_match"] = True
             found = sorted(found, key=lambda c: not c.get("cover_match"))

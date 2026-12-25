@@ -325,7 +325,8 @@ def fill_book(cfg: Config, book_id: int) -> str:
         # Only a comic database's issue, and only when exactly one issue is sure.
         sure = [] if from_cover else [c for c in found if c.get("source") in lookups.COMIC_SOURCES
                                       and comic_sure(row["title"], hints, c)]
-        chosen, _ = covermatch.pick(cfg, _comic_cover(cfg, book_id), found, sure)
+        chosen, _ = covermatch.pick(cfg, _comic_cover(cfg, book_id), found, sure,
+                                    match=covermatch.TEXT_MATCH if from_cover else covermatch.MATCH)
         sure = [chosen] if chosen is not None else []
         if not sure and any(m.limited() for m in comic_dbs):
             return "waiting"

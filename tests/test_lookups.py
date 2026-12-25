@@ -220,6 +220,24 @@ def test_lookup_does_not_wait_long_for_pictures(cfg, client, sources, monkeypatc
     assert t.monotonic() - started < 5 and len(r["matches"]) >= 6
 
 
+def test_lookup_answers_in_time_when_a_picture_stalls(cfg, client, sources, monkeypatch):
+    import time as t
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    urls = [f"https://comicvine.gamespot.com/a/{i}.jpg" for i in range(6)]
+    _cv_issues(monkeypatch, urls)
+
+    def stalls(u):
+        t.sleep(8)
+        return _jpeg(_art(2))
+    monkeypatch.setattr(covermatch, "_fetch", stalls)
+    bid = _comic_book_with_cover(cfg, _jpeg(_art(1), quality=95))
+    started = t.monotonic()
+    r = client.get(f"/api/lookup?title=Batman&comic=true&book={bid}").json()
+    assert t.monotonic() - started < 4.5 and len(r["matches"]) >= 6
+    assert not any(m.get("cover_match") for m in r["matches"])
+
+
 def test_lookup_inbox_param_ignored_for_members(cfg, client, sources, monkeypatch):
     from fastapi.testclient import TestClient
     from loft import covermatch
