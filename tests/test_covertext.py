@@ -1,4 +1,5 @@
 """The cover-text add-on: downloading the pack, and reading covers in a separate process."""
+import re
 import hashlib
 import io
 import sys
@@ -279,3 +280,9 @@ def test_cover_text_is_read_once_per_file(cfg, monkeypatch, tmp_path):
 def test_cover_text_off_means_no_reading(cfg, monkeypatch, tmp_path):
     monkeypatch.setattr(covertext, "read", lambda c, image: pytest.fail("the switch is off"))
     assert covertext.cover_hints(cfg, tmp_path / "a.cbz") is None
+
+
+def test_the_published_packs_are_pinned():
+    assert set(covertext.PACK_SHA256) == {"windows-x64", "macos-arm64", "linux-x64"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", h) for h in covertext.PACK_SHA256.values())
+    assert covertext.pack_url("windows-x64").endswith("/releases/download/covertext-1/loft-covertext-1-windows-x64.zip")

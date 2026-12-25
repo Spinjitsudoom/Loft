@@ -35,7 +35,11 @@ log = logging.getLogger(__name__)
 
 COVERTEXT_PACK = 1
 # The SHA-256 of each system's pack, as published on the covertext-<n> release.
-PACK_SHA256: dict[str, str] = {}
+PACK_SHA256: dict[str, str] = {   # the packs on the covertext-1 release, built by the release workflow
+    "windows-x64": "656ba2f1eaa10e97a5ad03502bc86850ffd3697d9d61142e15e7aa8f2c0d3763",
+    "macos-arm64": "32661dca3819c61ac839ba8459b67bfbf7d425c990bcfe7608aeeb99fd3614f7",
+    "linux-x64": "5384fbba0f869a0488f02f14d0f6492ec142e2cd1caa8c1a89cba9d0b79d60b7",
+}
 REPO = "Spinjitsudoom/Loft"
 MAX_PACK = 400 * 1024 * 1024
 TIMEOUT = 60            # seconds for the engine to load, and for one cover
