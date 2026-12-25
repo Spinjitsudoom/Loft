@@ -427,3 +427,12 @@ def test_a_title_that_is_only_the_series_needs_the_number_or_month():
     assert autofill.comic_sure("Batman", Hints("Batman", "445", 1990, None, "DC Comics"), issue)
     assert autofill.comic_sure("Batman", Hints("Batman", "", 1990, 3, "DC Comics"), issue)
     assert not autofill.comic_sure("Batman", Hints("Batman", "", 1990, 1, "DC Comics"), issue)
+
+
+def test_comics_wait_while_the_inbox_uses_the_databases(cfg, add, online, comic_db, monkeypatch):
+    from loft import inbox
+    bid = comic_book(cfg, add, "Saga")
+    monkeypatch.setattr(inbox, "comics_waiting", lambda c: True)
+    asked, _ = online
+    assert autofill.fill_book(cfg, bid) == "waiting"
+    assert asked == []

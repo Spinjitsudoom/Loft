@@ -436,6 +436,8 @@ class Scanner:
         from .coverfinder import CoverFinder
         self.filler = AutoFiller(cfg)
         self.finder = CoverFinder(cfg, busy=lambda: self.filler.running)   # after autofill: it may bring covers
+        from .inbox import Inboxer
+        self.inboxer = Inboxer(cfg, after=self.filler.trigger)   # ahead of autofill for the comic databases
 
     def start(self) -> None:
         if self._thread is None:
@@ -452,6 +454,7 @@ class Scanner:
                 self.last = scan(self.cfg)
                 from .check import check_files
                 check_files(self.cfg)
+                self.inboxer.trigger()
                 self.filler.trigger()
                 self.finder.trigger()
                 prune_page_cache(self.cfg)

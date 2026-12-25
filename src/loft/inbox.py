@@ -14,11 +14,12 @@ import json
 import logging
 import os
 import re
+import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import autofill, comicmeta, libsettings, lookups, openlibrary
+from . import activity, autofill, comicmeta, libsettings, lookups, metron, notifications, openlibrary
 from .comicmeta import Hints
 from .config import Config
 from .covers import extract_cover
@@ -27,7 +28,7 @@ from .editing import CREDIT, FIELDS
 from .filemeta import FileMeta, read_file_meta
 from .openlibrary import LookupFailed
 from .scanner import _Found, _scan_lock, _set_cover, _upsert_file, _write_book
-from .sniff import is_hash
+from .sniff import is_hash, sniff
 from .uploads import safe_name
 
 log = logging.getLogger(__name__)
@@ -410,3 +411,184 @@ def to_copies(cfg: Config, row_id: int) -> Path:
         con.execute("UPDATE inbox SET path = ?, size = ?, mtime = ?, state = 'copy' WHERE id = ?",
                     (str(moved), st.st_size, st.st_mtime, row_id))
     return moved
+
+
+# ---------- the pass ----------
+
+SETTLE = 60            # seconds a file's size and time must hold still before Loft touches it
+LEFT_ALONE = {"need", "same", "copy", "notbook", "cantopen", "failed"}   # until the owner acts, or the file changes
+NEEDS_YOU = ("need", "same", "failed")
+_pass_lock = threading.Lock()
+
+
+def _db_name(module) -> str:
+    return "Metron" if module is metron else "Comic Vine"
+
+
+def _walk(folder: Path) -> list[Path]:
+    """Every file in the inbox, oldest first; not its Copies folder, nor hidden files or folders."""
+    found = []
+    for here, dirs, files in os.walk(folder):
+        top = Path(here) == folder
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not (top and d == COPIES)]
+        found += [Path(here) / f for f in files if not f.startswith(".")]
+
+    def age(p: Path) -> float:
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0.0
+    return sorted(found, key=age)
+
+
+def _counts(con) -> dict:
+    return {r["state"]: r["n"] for r in con.execute("SELECT state, COUNT(*) AS n FROM inbox GROUP BY state")}
+
+
+def _settle(cfg: Config, path: Path, now: float) -> int | None:
+    """The row for a file that has held still long enough to work on, else None (and the look is noted)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    with session(cfg.db_path) as con:
+        r = con.execute("SELECT * FROM inbox WHERE path = ?", (str(path),)).fetchone()
+        if r is None:
+            con.execute("INSERT INTO inbox(path, size, mtime, seen_at, state) VALUES (?, ?, ?, ?, 'waiting')",
+                        (str(path), st.st_size, st.st_mtime, now))
+            return None
+        if (r["size"], r["mtime"]) != (st.st_size, st.st_mtime):
+            # a new file, or one still being copied in: look again later, from the start
+            con.execute("UPDATE inbox SET size = ?, mtime = ?, seen_at = ?, state = 'waiting', reason = '', "
+                        "guess = '{}', hints = '{}', same_book = NULL, digest = NULL WHERE id = ?",
+                        (st.st_size, st.st_mtime, now, r["id"]))
+            return None
+        if r["state"] in LEFT_ALONE or r["state"] == "filed":
+            return None
+        if r["state"] == "waiting" and now - r["seen_at"] < SETTLE:
+            return None
+        return r["id"]
+
+
+def _work_on(cfg: Config, folder: Path, row_id: int, path: Path, seen: dict[int, list[Path]]) -> str:
+    """Decide one settled file: file it, set it aside, or list it. Returns its new state."""
+    fmt, kind = sniff(path, allow_txt=libsettings.allow_txt(cfg))
+    if kind != "book":
+        reason = {"cantopen": "Loft can’t open this kind of file yet",
+                  "damaged": "The file is damaged or cut short"}.get(kind, "Not a book")
+        state = "notbook" if kind == "notbook" else "cantopen"
+        _set(cfg, row_id, state=state, fmt=fmt, reason=reason)
+        return state
+    _set(cfg, row_id, fmt=fmt)
+    size = path.stat().st_size
+    # the same bytes as a file already in the library, or as one met earlier in this pass
+    copy_of = find_copy(cfg, path, size)
+    twin = None
+    if copy_of is None and seen.get(size):
+        mine = digest(path)
+        twin = next((p for p in seen[size] if p.exists() and digest(p) == mine), None)
+    if copy_of is not None or twin is not None:
+        _set(cfg, row_id, same_book=copy_of,
+             reason=f"The same file as {twin.name}" if twin is not None else "Already in the library")
+        to_copies(cfg, row_id)
+        return "copy"
+    seen.setdefault(size, []).append(path)
+    found = identify(cfg, path, fmt, folder)
+    guess = json.dumps(found.details)
+    hints = json.dumps(asdict(found.hints))
+    if found.state == "sure":
+        other = same_book(cfg, found.details, found.comic, found.hints)
+        if other is not None:
+            _set(cfg, row_id, state="same", same_book=other, guess=guess, hints=hints,
+                 reason="This book may already be in the library")
+            return "same"
+        try:
+            file_one(cfg, row_id, found.details, locked=[], volume=found.hints.volume,
+                     cover_url=(found.match or {}).get("cover_url"))
+        except ValueError:
+            return "failed"
+        return "filed"
+    _set(cfg, row_id, state=found.state, guess=guess, hints=hints, reason=found.reason)
+    return found.state
+
+
+def run(cfg: Config, now: float | None = None) -> dict:
+    """One pass over the inbox. Returns how many files are in each state ({} with no inbox)."""
+    folder = libsettings.inbox_dir(cfg)
+    if folder is None or not folder.is_dir():
+        return {}
+    now = time.time() if now is None else now
+    with _pass_lock:
+        with session(cfg.db_path) as con:
+            before = sum(_counts(con).get(s, 0) for s in NEEDS_YOU)
+        filed, seen = 0, {}
+        for path in _walk(folder):
+            row_id = _settle(cfg, path, now)
+            if row_id is None:
+                continue
+            try:
+                state = _work_on(cfg, folder, row_id, path, seen)
+            except Exception as e:      # one bad file never stops the pass
+                log.exception("Inbox: couldn't work out %s", path)
+                _set(cfg, row_id, state="failed", reason=_why(e))
+                continue
+            filed += state == "filed"
+        with session(cfg.db_path) as con:
+            for r in con.execute("SELECT id, path FROM inbox WHERE state != 'filed'").fetchall():
+                if not Path(r["path"]).exists():     # removed or moved by hand
+                    con.execute("DELETE FROM inbox WHERE id = ?", (r["id"],))
+            counts = _counts(con)
+            waiting = sum(counts.get(s, 0) for s in NEEDS_YOU)
+            if filed:
+                activity.record(con, "loft.inbox", f"filed {filed} book{'s' if filed != 1 else ''} from the inbox")
+            if waiting > before:
+                notifications.notify(con, notifications.admins(con), "inbox",
+                                     f"{waiting} book{'s' if waiting != 1 else ''} in the inbox "
+                                     f"need{'s' if waiting == 1 else ''} you", "#/inbox")
+    return counts
+
+
+def comics_waiting(cfg: Config) -> bool:
+    """Whether comics in the inbox are waiting for a comic database (the inbox has first call on them)."""
+    with session(cfg.db_path) as con:
+        return con.execute("SELECT 1 FROM inbox WHERE state = 'lookup' LIMIT 1").fetchone() is not None
+
+
+def summary(cfg: Config) -> dict:
+    folder = libsettings.inbox_dir(cfg)
+    with session(cfg.db_path) as con:
+        counts = _counts(con)
+    resting = [_db_name(m) for m in autofill.comic_sources_set(cfg) if m.limited()] if counts.get("lookup") else []
+    return {"dir": str(folder) if folder else "", "seen": sum(counts.values()), "counts": counts,
+            "waiting_for": resting}
+
+
+class Inboxer:
+    """Runs the inbox pass in the background whenever it's woken (after each scan, or when asked)."""
+
+    def __init__(self, cfg: Config, after=None) -> None:
+        self.cfg = cfg
+        self.running = False
+        self._after = after            # wakes autofill once something was filed
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def trigger(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, name="loft-inbox", daemon=True)
+            self._thread.start()
+        self._wake.set()
+
+    def _loop(self) -> None:
+        while True:
+            self._wake.wait()
+            self._wake.clear()
+            self.running = True
+            try:
+                counts = run(self.cfg)
+                if counts.get("filed") and self._after:
+                    self._after()
+            except Exception:
+                log.exception("Working through the inbox failed")
+            finally:
+                self.running = False

@@ -279,6 +279,10 @@ def fill_book(cfg: Config, book_id: int) -> str:
     comic_dbs = comic_sources_set(cfg) if comic else []
     if any(m.limited() for m in comic_dbs):
         return "waiting"  # a comic database is resting: this comic waits for the next pass, no try used
+    if comic_dbs:
+        from .inbox import comics_waiting
+        if comics_waiting(cfg):
+            return "waiting"  # the inbox has first call on the comic databases
     hints = comicmeta.book_hints(cfg, book_id) if comic else None
     failed: list[str] = []
     query = {"title": search_title(row["title"]), "comic": comic, "lang": row["language"] or "en", "hints": hints,

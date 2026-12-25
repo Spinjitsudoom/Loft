@@ -1,10 +1,11 @@
 """The inbox: batches of books dropped in a folder, worked out and filed by Loft."""
 import zipfile
+from pathlib import Path
 
 import pytest
 
 from conftest import png
-from loft import autofill, comicvine, inbox, libsettings, lookups, metron
+from loft import comicvine, inbox, libsettings, lookups, metron
 from loft.comicmeta import Hints
 
 HASH = "9232114fcf5d3f3465bc97ca214596f0"
@@ -309,3 +310,116 @@ def test_credit_from_a_match_is_kept(cfg, box, make_cbz):
     bid = inbox.file_one(cfg, inbox.remember(cfg, p, "cbz"), d, locked=[])
     b = book_row(cfg, bid)
     assert b["details_source"] == "Comic Vine" and b["details_link"].startswith("https://comicvine")
+
+
+# ---------- the pass ----------
+
+T = 1_000_000.0
+
+
+def states(cfg):
+    with session(cfg.db_path) as con:
+        return {Path(r["path"]).name: r["state"] for r in con.execute("SELECT path, state FROM inbox")}
+
+
+def test_no_inbox_no_pass(cfg):
+    assert inbox.run(cfg, now=T) == {}
+
+
+def test_a_settled_file_is_filed_on_the_second_look(cfg, box, make_epub, online):
+    make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    inbox.run(cfg, now=T)
+    assert states(cfg) == {f"{HASH}.epub": "waiting"}
+    inbox.run(cfg, now=T + 61)
+    assert (cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub").is_file()
+
+
+def test_a_file_still_changing_waits(cfg, box, make_epub, online):
+    p = make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    inbox.run(cfg, now=T)
+    with p.open("ab") as f:
+        f.write(b"more")
+    inbox.run(cfg, now=T + 120)
+    assert states(cfg)[p.name] == "waiting" and p.exists()
+    inbox.run(cfg, now=T + 240)
+    assert not p.exists()
+    assert (cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub").is_file()
+
+
+def test_pass_sorts_every_kind(cfg, box, make_epub, online):
+    first = make_epub(cfg.books_dirs[0] / "kept" / "kept.epub", title="Kept", author="Lynn Hones")
+    from loft.scanner import scan
+    scan(cfg)
+    make_epub(box / "sure.epub", title="Spirit Eyes", author="Lynn Hones")
+    comic(box / f"{HASH}.cbz", ["001.png", "002.png"])
+    (box / "copy.epub").write_bytes(first.read_bytes())
+    make_epub(box / "again.epub", title="Kept", author="Lynn Hones", isbn="9781925000719")
+    (box / "notes.py").write_text("print('hi')\n")
+    (box / "scan.djvu").write_bytes(b"AT&TFORM" + b"\0" * 100)
+    (box / ".hidden.epub").write_bytes(first.read_bytes())
+    (box / ".partial").mkdir()
+    (box / ".partial" / "x.epub").write_bytes(first.read_bytes())
+    inbox.run(cfg, now=T)
+    counts = inbox.run(cfg, now=T + 61)
+    got = states(cfg)
+    assert got == {"sure.epub": "filed", f"{HASH}.cbz": "need", "copy.epub": "copy", "again.epub": "same",
+                   "notes.py": "notbook", "scan.djvu": "cantopen"}
+    assert (box / "Copies" / "copy.epub").is_file()
+    assert counts["filed"] == 1 and counts["need"] == 1
+    inbox.run(cfg, now=T + 200)
+    assert states(cfg) == got                      # Copies/ isn't walked again
+
+
+def test_same_bytes_twice_in_one_pass(cfg, box, make_epub, online):
+    a = comic(box / "a.cbz", ["001.png"])
+    (box / "b.cbz").write_bytes(a.read_bytes())
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    got = states(cfg)
+    assert sorted(got.values()) == ["copy", "need"]
+
+
+def test_pass_records_and_tells(cfg, box, make_epub, online):
+    from loft.auth import create_user
+    admin = create_user(cfg, "admin", "longpassword", admin=True)
+    make_epub(box / "sure.epub", title="Spirit Eyes", author="Lynn Hones")
+    comic(box / f"{HASH}.cbz", ["001.png"])
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    with session(cfg.db_path) as con:
+        acts = [r["text"] for r in con.execute("SELECT text FROM activity WHERE kind = 'loft.inbox'")]
+        notes = [(r["text"], r["link"]) for r in
+                 con.execute("SELECT text, link FROM notifications WHERE user_id = ? AND kind = 'inbox'", (admin.id,))]
+    assert acts == ["filed 1 book from the inbox"]
+    assert notes == [("1 book in the inbox needs you", "#/inbox")]
+    inbox.run(cfg, now=T + 200)                    # nothing new: no second entry or notification
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT COUNT(*) FROM notifications WHERE kind = 'inbox'").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM activity WHERE kind = 'loft.inbox'").fetchone()[0] == 1
+
+
+def test_gone_files_are_forgotten(cfg, box, make_epub, online):
+    p = comic(box / f"{HASH}.cbz", ["001.png"])
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert states(cfg) == {p.name: "need"}
+    p.unlink()
+    inbox.run(cfg, now=T + 200)
+    assert states(cfg) == {}
+
+
+def test_comics_wait_for_a_resting_database(cfg, box, online, comic_db):
+    import time as _time
+    comic(box / "Valor 003 (EC).cbz", ["001.png"])
+    comicvine._limited_until = _time.time() + 3600
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert list(states(cfg).values()) == ["lookup"]
+    assert inbox.comics_waiting(cfg)
+    assert inbox.summary(cfg)["waiting_for"] == ["Comic Vine"]
+    comicvine._limited_until = 0.0
+    _, answers = online
+    answers["found"] = [issue("Valor", 3, 1955, publisher="EC")]
+    inbox.run(cfg, now=T + 200)
+    assert list(states(cfg).values()) == ["filed"]
+    assert not inbox.comics_waiting(cfg)
