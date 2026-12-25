@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2rc9 (2026-12-25, test build)
+
+- An inbox for batches of books: choose an inbox folder in Library settings, copy a whole batch into
+  it, and after each scan Loft works out what each file is (from its first bytes, the details inside
+  it, the names inside comic archives, and Comic Vine or Metron) and files what it's sure of into the
+  folder uploads go into, as `Author/Title/Title.ext` or `Series/Series #003.ext`, with the right
+  extension. Exact copies go to the inbox's `Copies` folder; books that may already be in the library
+  wait for you. Everything else is listed on the new Inbox page, where you fill in a title or series,
+  look it up, file it, add it as another file of a book, set it aside, or delete it. While comics
+  wait in the inbox for Comic Vine or Metron, autofill leaves comics alone. One Activity entry per
+  pass, and a notification when files need you.
+
 ## 0.2.2rc8 (2026-12-24, test build)
 
 - Comic details from Comic Vine and Metron: for comics, Look up details and autofill ask them first,

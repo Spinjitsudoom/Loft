@@ -78,6 +78,12 @@ To add books from Loft, the books folder must be writable by the user Loft runs 
 **More than one books folder:** mount each under `/books` (for example `/books/comics`), then add
 them in **Library settings → Books folders**.
 
+**An inbox for batches of books:** mount a folder outside `/books` (for example
+`-v /path/to/your/inbox:/inbox`), then set `/inbox` as the inbox in **Library settings → Books
+folders**. Loft moves the books it works out from there into the folder uploads go into, so both
+need to be writable. Copies and files it couldn't work out stay in the inbox until you deal with
+them on the Inbox page.
+
 ## Settings
 
 Most settings are in the app (Library settings). These environment variables override the file:

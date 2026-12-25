@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.2rc9",
+    "date": "2026-12-25",
+    "new": [
+      {
+        "title": "An inbox for batches of books",
+        "text": "Choose an inbox folder in Library settings and copy a whole batch of books into it, even files named by a string of letters and numbers. Loft works out what each one is, files what it’s sure of under its author and title (or series and number), sets copies aside, and lists the rest on the Inbox page for you to name, look up or delete."
+      }
+    ]
+  },
+  {
     "version": "0.2.2rc8",
     "date": "2026-12-24",
     "new": [
