@@ -133,7 +133,7 @@ def test_lookup_routes(client, cfg, calls):
     responses["https://openlibrary.org/search.json"] = {"docs": [FULL]}
     responses["https://openlibrary.org/works/"] = {"description": "Blurb"}
     responses["https://covers.openlibrary.org/"] = jpg((9, 9, 9), (300, 450))
-    assert client.get("/api/lookup?title=Long").json()[0]["authors"] == ["Becky Chambers"]
+    assert client.get("/api/lookup?title=Long").json()["matches"][0]["authors"] == ["Becky Chambers"]
     assert client.get("/api/lookup").status_code == 400
     assert client.get("/api/lookup/description?key=/works/OL45883W").json() == {"description": "Blurb"}
     assert client.get("/api/lookup/description?key=nope").status_code == 400

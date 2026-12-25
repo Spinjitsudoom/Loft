@@ -151,3 +151,81 @@ def test_lookup_route_takes_the_forms_series_and_number(cfg, client, comic_sourc
     r = client.get(f"/api/lookup?title=Batman&comic=true&book={bid}&series=Batman&number=423")
     assert r.status_code == 200
     assert comic_sources["Comic Vine"].series == "Batman" and comic_sources["Comic Vine"].number == "423"
+
+
+# ---------- covers and silent sources in Look up details ----------
+
+def _comic_book_with_cover(cfg, cover: bytes):
+    import zipfile
+    from loft.db import session
+    path = cfg.books_dirs[0] / "Batman 423.cbz"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("001.jpg", cover)
+    with session(cfg.db_path) as con:
+        bid = con.execute("INSERT INTO books(title, sort_title, authors, added_at, updated_at) "
+                          "VALUES ('Batman', 'b', '[]', 1, 1)").lastrowid
+        con.execute("INSERT INTO book_files(book_id, path, format, size, mtime, root) VALUES (?, ?, 'cbz', 1, 1, ?)",
+                    (bid, str(path), str(cfg.books_dirs[0])))
+    return bid
+
+
+def _cv_issues(monkeypatch, urls):
+    monkeypatch.setattr(anilist, "search", lambda cfg, **q: [])
+    monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
+    monkeypatch.setattr(metron, "key", lambda cfg: ("", ""))
+    monkeypatch.setattr(comicvine, "search", lambda cfg, *, title="", hints=None: [
+        {**ISSUE, "source": "Comic Vine", "title": f"Batman #{i}", "series": "Batman", "series_index": float(i),
+         "cover_year": 1988, "thumb_url": u} for i, u in enumerate(urls, 1)])
+
+
+def test_lookup_lists_cover_matches_first(cfg, client, sources, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    urls = ["https://comicvine.gamespot.com/a/1.jpg", "https://comicvine.gamespot.com/a/2.jpg"]
+    _cv_issues(monkeypatch, urls)
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1 if u == urls[1] else 2)))
+    bid = _comic_book_with_cover(cfg, _jpeg(_art(1), quality=95))
+    r = client.get(f"/api/lookup?title=Batman&comic=true&book={bid}").json()
+    assert r["matches"][0]["title"] == "Batman #2" and r["matches"][0]["cover_match"] is True
+    assert not r["matches"][1].get("cover_match")
+
+
+def test_lookup_says_which_comic_source_didnt_answer(cfg, client, sources, monkeypatch):
+    monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
+    monkeypatch.setattr(metron, "key", lambda cfg: ("", ""))
+
+    def busy(cfg, **q):
+        raise openlibrary.LookupFailed("Comic Vine is busy")
+    monkeypatch.setattr(comicvine, "search", busy)
+    monkeypatch.setattr(anilist, "search", lambda cfg, **q: [])
+    sources[1]["by_title"] = [FABUMOUSE]
+    r = client.get("/api/lookup?title=Pinocchio&comic=true").json()
+    assert r["matches"] and r["unanswered"] == [{"source": "Comic Vine", "reason": "Comic Vine is busy"}]
+
+
+def test_lookup_does_not_wait_long_for_pictures(cfg, client, sources, monkeypatch):
+    import time as t
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    urls = [f"https://comicvine.gamespot.com/a/{i}.jpg" for i in range(6)]
+    _cv_issues(monkeypatch, urls)
+
+    def slow(u):
+        t.sleep(1.5)
+        return _jpeg(_art(2))
+    monkeypatch.setattr(covermatch, "_fetch", slow)
+    bid = _comic_book_with_cover(cfg, _jpeg(_art(1), quality=95))
+    started = t.monotonic()
+    r = client.get(f"/api/lookup?title=Batman&comic=true&book={bid}").json()
+    assert t.monotonic() - started < 5 and len(r["matches"]) >= 6
+
+
+def test_lookup_inbox_param_ignored_for_members(cfg, client, sources, monkeypatch):
+    from fastapi.testclient import TestClient
+    from loft import covermatch
+    client.post("/api/users", json={"username": "sam", "password": "samsamsam"})
+    member = TestClient(client.app)
+    member.post("/api/login", json={"username": "sam", "password": "samsamsam"})
+    monkeypatch.setattr(covermatch, "file_cover", lambda p: pytest.fail("members can't compare inbox files"))
+    _cv_issues(monkeypatch, ["https://comicvine.gamespot.com/a/1.jpg"])
+    assert member.get("/api/lookup?title=Batman&comic=true&inbox=1").status_code == 200

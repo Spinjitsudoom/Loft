@@ -19,7 +19,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import activity, autofill, comicmeta, libsettings, lookups, metron, notifications, openlibrary
+from . import activity, autofill, comicmeta, covermatch, libsettings, lookups, metron, notifications, openlibrary
 from .comicmeta import Hints
 from .config import Config
 from .covers import extract_cover
@@ -190,8 +190,10 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
             return Identity("need", True, guess, hints, str(e))
         return Identity("lookup", True, guess, hints, reason)
     sure = [c for c in cands if c.get("source") in lookups.COMIC_SOURCES and autofill.comic_sure(guess["title"], hints, c)]
-    if len({(c["series"].casefold(), c.get("series_index"), c.get("cover_year")) for c in sure}) == 1:
-        return Identity("sure", True, _from_match(sure[0]), hints, match=sure[0])
+    chosen, why = covermatch.pick(cfg, covermatch.file_cover(path), cands, sure)
+    if chosen is not None:
+        return Identity("sure", True, _from_match(chosen), hints, match=chosen)
+    reason = why or reason
     refused = {n: e for n, e in errors if n in lookups.COMIC_SOURCES and _refused(e)}
     waiting = [n for n in failed if n in lookups.COMIC_SOURCES and n not in refused]
     if waiting or any(m.limited() for m in dbs):
@@ -221,6 +223,15 @@ def remember(cfg: Config, path: Path, fmt: str | None, *, state: str = "waiting"
                     "same_book = excluded.same_book",
                     (str(path), st.st_size, st.st_mtime, now, state, fmt, same_book))
         return con.execute("SELECT id FROM inbox WHERE path = ?", (str(path),)).fetchone()["id"]
+
+
+def file_path(cfg: Config, row_id: int) -> Path | None:
+    """The file of an inbox row, if it's still there and inside the inbox."""
+    try:
+        path = Path(_row(cfg, row_id)["path"])
+    except (LookupError, ValueError):
+        return None
+    return path if path.is_file() else None
 
 
 def _row(cfg: Config, row_id: int) -> dict:

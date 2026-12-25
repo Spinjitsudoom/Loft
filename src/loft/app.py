@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -25,7 +25,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, comicmeta, fixedpage, inbox, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, covermatch, fixedpage, inbox, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -697,7 +697,7 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     @app.get("/api/lookup")
     def lookup(title: str = "", author: str = "", isbn: str = "", comic: bool = False, lang: str = "",
                series: str = "", number: str = "", year: int = 0, month: int = 0, publisher: str = "", book: int = 0,
-               _: User = Depends(current_user)):
+               inbox_file: int = Query(0, alias="inbox"), user: User = Depends(current_user)):
         hints = None
         if comic:
             given = comicmeta.Hints(series[:300], number[:20], year if 1000 <= year <= 3000 else None,
@@ -710,7 +710,19 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                 stored = comicmeta.book_hints(cfg, book, file=False)
                 hints = comicmeta.Hints(*(getattr(from_file, f) or getattr(given, f) or getattr(stored, f) for f in
                                           ("series", "number", "year", "month", "publisher", "volume")))
-        return _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20], hints=hints)
+        errors: list = []
+        found = _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20], hints=hints,
+                        errors=errors)
+        if comic and found and (book or (inbox_file and user.admin)):
+            # Matches whose cover is this comic's come first. Pictures that take too long are skipped.
+            path = autofill._comic_file(cfg, book) if book else inbox.file_path(cfg, inbox_file)
+            cover = covermatch.file_cover(path) if path else None
+            dist = covermatch.compare(cfg, cover, found, budget=3) if cover else {}
+            for i, d in dist.items():
+                if d <= covermatch.MATCH:
+                    found[i]["cover_match"] = True
+            found = sorted(found, key=lambda c: not c.get("cover_match"))
+        return {"matches": found, "unanswered": [{"source": n, "reason": str(e)} for n, e in errors]}
 
     @app.get("/api/lookup/description")
     def lookup_description(key: str = "", _: User = Depends(current_user)):

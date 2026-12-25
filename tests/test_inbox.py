@@ -872,3 +872,44 @@ def test_inboxer_stops_coming_back_without_progress(cfg, box, make_epub, online,
     inbox.Inboxer(cfg).trigger()
     time.sleep(6)       # three comebacks' worth at SETTLE + 2
     assert len(passes) <= 2
+
+
+# ---------- the cover decides ----------
+
+def _covered(path, folder_name, cover: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(f"{folder_name}/01.jpg", cover)
+        z.writestr(f"{folder_name}/02.jpg", cover)
+    return path
+
+
+def test_inbox_cover_match_makes_a_comic_sure(cfg, box, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    _, answers = online
+    url = "https://comicvine.gamespot.com/a/uploads/uxm250.jpg"
+    answers["found"] = [issue("Uncanny X-Men", 250, 1989, thumb_url=url)]     # "UXM" isn't sure by name
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1)))
+    p = _covered(box / f"{HASH}.cbz", "UXM 250 (Large)", _jpeg(_art(1), quality=95))
+    found = ident(cfg, p, box)
+    assert found.state == "sure" and found.details["series"] == "Uncanny X-Men"
+
+
+def test_inbox_cover_differs_blocks_name_sure_match(cfg, box, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    _, answers = online
+    answers["found"] = [issue("Valiant", 477, 1966, thumb_url="https://comicvine.gamespot.com/a/v477.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(2)))
+    p = _covered(box / f"{HASH}.cbz", "Valiant 477", _jpeg(_art(1), quality=95))
+    found = ident(cfg, p, box)
+    assert found.state == "need" and found.reason == "Its cover doesn’t match Valiant #477"
+
+
+def test_inbox_name_sure_comic_is_not_compared(cfg, box, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: pytest.fail("no comparison for a comic sure by name"))
+    p = _covered(box / f"{HASH}.cbz", "Valor 003 (EC - Aug 1955)", _jpeg(_art(1), quality=95))
+    assert ident(cfg, p, box).state == "sure"

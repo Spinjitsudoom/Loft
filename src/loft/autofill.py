@@ -19,9 +19,10 @@ import re
 import threading
 import time
 import unicodedata
+from pathlib import Path
 from difflib import SequenceMatcher
 
-from . import activity, comicmeta, comicvine, editing, libsettings, lookups, metron, openlibrary
+from . import activity, comicmeta, comicvine, covermatch, editing, libsettings, lookups, metron, openlibrary
 from .comicmeta import Hints
 from .config import Config
 from .covers import remove_cover
@@ -117,6 +118,21 @@ def is_sure(title: str, authors: list[str], cand: dict) -> bool:
 
 
 ISSUE_NUMBER = re.compile(r"\s*(?:#\s*|\b(?=0\d))\d+(?:\.\d+)?\s*$")  # "Saga #12", "Saga 012"
+
+
+def _comic_file(cfg: Config, book_id: int) -> Path | None:
+    """The book's comic file, if it has one that's there."""
+    with session(cfg.db_path) as con:
+        rows = con.execute("SELECT path, format FROM book_files WHERE book_id = ? ORDER BY id", (book_id,)).fetchall()
+    for r in rows:
+        if r["format"] in COMICS and Path(r["path"]).is_file():
+            return Path(r["path"])
+    return None
+
+
+def _comic_cover(cfg: Config, book_id: int) -> bytes | None:
+    path = _comic_file(cfg, book_id)
+    return covermatch.file_cover(path) if path else None
 
 
 def comic_sure(title: str, hints: Hints, cand: dict) -> bool:
@@ -300,8 +316,8 @@ def fill_book(cfg: Config, book_id: int) -> str:
     if comic_dbs:
         # Only a comic database's issue, and only when exactly one issue is sure.
         sure = [c for c in found if c.get("source") in lookups.COMIC_SOURCES and comic_sure(row["title"], hints, c)]
-        if len({(c["series"].casefold(), c.get("series_index"), c.get("cover_year")) for c in sure}) != 1:
-            sure = []
+        chosen, _ = covermatch.pick(cfg, _comic_cover(cfg, book_id), found, sure)
+        sure = [chosen] if chosen is not None else []
         if not sure and any(m.limited() for m in comic_dbs):
             return "waiting"
         if not sure and any(n in lookups.COMIC_SOURCES for n in failed):

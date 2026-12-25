@@ -165,9 +165,9 @@ def test_lookup_route_asks_anilist_for_comics(client, cfg, net):
     sent, answers = net
     answers["openlibrary"] = {"docs": [OL_DOC]}
     answers["anilist"] = page(VOICES)
-    assert [c["source"] for c in client.get("/api/lookup?title=Uzumaki").json()] == ["Open Library"]
+    assert [c["source"] for c in client.get("/api/lookup?title=Uzumaki").json()["matches"]] == ["Open Library"]
     r = client.get("/api/lookup?title=Uzumaki&comic=true")
-    assert [c["source"] for c in r.json()] == ["Open Library", "AniList"]
+    assert [c["source"] for c in r.json()["matches"]] == ["Open Library", "AniList"]
     answers["openlibrary"] = OSError("down")
     answers["anilist"] = OSError("down")
     r = client.get("/api/lookup?title=Uzumaki&comic=true")

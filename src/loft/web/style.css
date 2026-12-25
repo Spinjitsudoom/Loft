@@ -1555,3 +1555,5 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .inbox-up-failed li { overflow-wrap: anywhere; }
 .inbox-up-actions { display: flex; gap: 8px; }
 .inbox-up-actions:empty { display: none; }
+.lookup-silent { color: #e8a48a; }
+.lookup-cover-match { color: var(--brass); font-weight: 600; }

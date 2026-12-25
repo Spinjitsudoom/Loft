@@ -98,7 +98,7 @@ function wireNeed(li) {
     const comic = kind === "comic";
     const hints = comic ? Object.fromEntries(Object.entries({ series: v.series, number: v.number, year: v.year }).filter(([, x]) => x.trim())) : {};
     showLookup(li.querySelector(".lookup"), {
-      title: comic ? v.series : v.title, author: comic ? "" : v.authors.split(",")[0].trim(), comic, hints,
+      title: comic ? v.series : v.title, author: comic ? "" : v.authors.split(",")[0].trim(), comic, hints, inbox: Number(li.dataset.id),
     }, (c) => {
       li.match = c;
       if (comic) {

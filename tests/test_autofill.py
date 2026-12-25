@@ -436,3 +436,43 @@ def test_comics_wait_while_the_inbox_uses_the_databases(cfg, add, online, comic_
     asked, _ = online
     assert autofill.fill_book(cfg, bid) == "waiting"
     assert asked == []
+
+
+def _covered_comic(cfg, add, title, cover: bytes):
+    import zipfile
+    bid = comic_book(cfg, add, title)
+    with session(cfg.db_path) as con:
+        path = con.execute("SELECT path FROM book_files WHERE book_id = ?", (bid,)).fetchone()["path"]
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("001.jpg", cover)
+        z.writestr("002.jpg", cover)
+    return bid
+
+
+def test_autofill_comic_uses_the_cover(cfg, add, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    _, answers = online
+    pics = {"https://comicvine.gamespot.com/a/1.jpg": _jpeg(_art(1)), "https://comicvine.gamespot.com/a/2.jpg": _jpeg(_art(2))}
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: pics[u])
+    answers["found"] = [cv("Batman", "Batman", 1, 1940, publisher="DC", thumb_url="https://comicvine.gamespot.com/a/2.jpg"),
+                        cv("Batman", "Batman", 1, 2016, publisher="DC", thumb_url="https://comicvine.gamespot.com/a/1.jpg")]
+    bid = _covered_comic(cfg, add, "Batman", _jpeg(_art(1), quality=95))
+    assert autofill.fill_book(cfg, bid) == "filled"          # not sure by name; the 2016 cover matches
+    assert book(cfg, bid)["series_index"] == 1.0
+
+
+def test_autofill_comic_whose_cover_differs_stays_unsure(cfg, add, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    _, answers = online
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(2)))
+    answers["found"] = [cv("Walt Disney's The Wonderful Adventures of Pinocchio", "Four Color", 1203, 1962,
+                           thumb_url="https://comicvine.gamespot.com/a/1203.jpg")]
+    bid = comic_book(cfg, add, "The Wonderful Adventures of Pinocchio", PINOCCHIO_FILE, published="1939")
+    import zipfile
+    with session(cfg.db_path) as con:
+        path = con.execute("SELECT path FROM book_files WHERE book_id = ?", (bid,)).fetchone()["path"]
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("001.jpg", _jpeg(_art(1), quality=95))
+    assert autofill.fill_book(cfg, bid) == "unsure"

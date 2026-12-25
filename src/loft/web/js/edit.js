@@ -83,31 +83,33 @@ export function showError(form, message) {
 
 // Matches for a title/author/ISBN, shown in `box`. onPick(candidate) when one is chosen.
 // `comic` (a book shown page by page) asks AniList as well as Open Library.
-export async function showLookup(box, { title = "", author = "", isbn = "", comic = false, book = 0, hints = {} }, onPick, { covers = false } = {}) {
+export async function showLookup(box, { title = "", author = "", isbn = "", comic = false, book = 0, inbox = 0, hints = {} }, onPick, { covers = false } = {}) {
   box.hidden = false;
   box.innerHTML = `<p class="lookup-note">Looking it up…</p>`;
   // Editions in your language (and with a description) come first.
-  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}), ...(comic ? hints : {}) });
-  let found;
+  const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}), ...(inbox ? { inbox } : {}), ...(comic ? hints : {}) });
+  let found, unanswered;
   try {
-    found = await api(`/lookup?${q}`);
+    ({ matches: found, unanswered = [] } = await api(`/lookup?${q}`));
   } catch (e) {
     box.innerHTML = `<p class="lookup-note">${esc(e.message)}</p>`;
     return;
   }
   if (covers) found = found.filter((c) => c.cover_url);
+  // A comic database that didn't answer is said, even when others did.
+  const silent = unanswered.map((u) => `<p class="lookup-note lookup-silent">${esc(u.source)} didn’t answer: ${esc(u.reason)}</p>`).join("");
   if (!found.length) {
-    box.innerHTML = `<p class="lookup-note">${covers ? "No cover for this one online. Upload a picture instead."
+    box.innerHTML = `${silent}<p class="lookup-note">${covers ? "No cover for this one online. Upload a picture instead."
       : "Nothing online knows this one. Fill the details in by hand."}</p>`;
     return;
   }
-  box.innerHTML = covers
+  box.innerHTML = silent + (covers
     ? `<p class="lookup-note">Pick a cover</p><ul class="cover-picks">${found.map((c, i) => `<li><button type="button" data-pick="${i}" aria-label="${esc(c.title)}${c.published ? `, ${esc(c.published)}` : ""}, from ${esc(c.source)}">
         <img src="${esc(c.thumb_url || c.cover_url.replace("-L.jpg", "-M.jpg"))}" alt="" loading="lazy" onerror="this.closest('li').remove()"></button></li>`).join("")}</ul>`
     : `<p class="lookup-note">Pick the one that matches. Its details go in the form; Save keeps them.</p><ul class="lookup-list">${found.map((c, i) => `<li><button type="button" data-pick="${i}">
         <span class="lookup-cover">${c.cover_url ? `<img src="${esc(c.thumb_url || c.cover_url.replace("-L.jpg", "-S.jpg"))}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>
-        <span class="lookup-text"><strong>${esc(c.title)}</strong><span>${esc(authorLine(c.authors))}${c.series ? ` · ${esc(c.series)}${c.series_index != null ? ` #${esc(String(c.series_index).replace(/\.0$/, ""))}` : ""}` : ""}${c.published ? ` · ${esc(c.published)}` : ""}${c.language ? ` · ${esc(languageName(c.language))}` : ""}</span><span class="lookup-source">From ${c.link && /^https:\/\/(comicvine\.gamespot\.com|metron\.cloud)\//.test(c.link) ? `<a href="${esc(c.link)}" target="_blank" rel="noreferrer noopener" data-source-link>${esc(c.source)}</a>` : esc(c.source)}${c.source !== "Open Library" && !c.description ? " · no description" : ""}</span></span>
-      </button></li>`).join("")}</ul>`;
+        <span class="lookup-text"><strong>${esc(c.title)}</strong><span>${esc(authorLine(c.authors))}${c.series ? ` · ${esc(c.series)}${c.series_index != null ? ` #${esc(String(c.series_index).replace(/\.0$/, ""))}` : ""}` : ""}${c.published ? ` · ${esc(c.published)}` : ""}${c.language ? ` · ${esc(languageName(c.language))}` : ""}</span><span class="lookup-source">${c.cover_match ? `<span class="lookup-cover-match">Cover matches</span> · ` : ""}From ${c.link && /^https:\/\/(comicvine\.gamespot\.com|metron\.cloud)\//.test(c.link) ? `<a href="${esc(c.link)}" target="_blank" rel="noreferrer noopener" data-source-link>${esc(c.source)}</a>` : esc(c.source)}${c.source !== "Open Library" && !c.description ? " · no description" : ""}</span></span>
+      </button></li>`).join("")}</ul>`);
   box.querySelectorAll("[data-source-link]").forEach((a) => a.addEventListener("click", (e) => e.stopPropagation()));
   box.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => onPick(found[Number(b.dataset.pick)])));
 }
