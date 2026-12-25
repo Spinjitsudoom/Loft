@@ -14,7 +14,8 @@ they showed from another app (used only as the idea; built in Loft's own look an
 - Library settings: **Browse…** beside **Add a folder**, the **Inbox folder** and **Back up to**.
 - The window: shortcuts (home; the books folders already in Loft; the drives: C:\, E:\… on Windows,
   / and the usual mount folders on Linux and macOS, /books in Docker); a back button to the parent; a
-  path box (type and press Enter); the list of folders inside, names only, hidden folders left out;
+  path box (type and press Enter); the list of folders inside, names only, hidden folders included
+  (the owner's call: Loft can scan them);
   **Choose this folder** and **Cancel**.
 - "This folder is already in your library" for the books field. For the inbox and backups, choosing
   submits the field as today, so the server's existing plain messages show (e.g. inside a books

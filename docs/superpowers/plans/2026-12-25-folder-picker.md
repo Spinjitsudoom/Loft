@@ -13,8 +13,8 @@ chosen path is put in the form's box and the form is submitted as today.
 **Spec:** `docs/superpowers/specs/2026-12-25-folder-picker-design.md`
 
 ## Global Constraints
-- Admins only (403 for members). Folder names only, never files; hidden folders (leading ".", and on
-  Windows the hidden/system attribute) left out; sorted case-insensitively.
+- Admins only (403 for members). Folder names only, never files; hidden folders included (the
+  owner's call); sorted case-insensitively.
 - Copy: "Choose a folder", "Choose this folder", "Cancel", "This folder is already in your library.",
   "Loft can’t open this folder.", button "Browse…".
 
@@ -35,7 +35,7 @@ chosen path is put in the form's box and the form is submitted as today.
 "places": [{"label","path"}], "books": [books folders]}`; `places(cfg) -> list`; route
 `GET /api/folders?path=` (admin_user); ValueError → 400.
 
-- [ ] Tests: `test_folders_list_names_only` (files and ".hidden" left out, sorted case-insensitively),
+- [ ] Tests: `test_folders_list_names_only` (files left out, ".hidden" folders listed, sorted case-insensitively),
   `test_folders_root_has_no_parent`, `test_folders_bad_paths` (missing, a file, relative, "~" → 400 with a
   message), `test_folders_odd_names`, `test_folders_places_include_home_and_books`, `test_folders_admins_only`.
   An empty path lists the home folder.
