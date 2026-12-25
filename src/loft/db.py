@@ -224,6 +224,12 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_book ON messages(book_id, id);
 
 -- New books filled in by themselves (autofill.py): where each is, and what was filled, to undo it.
+CREATE TABLE IF NOT EXISTS cover_prints (    -- fingerprints of Comic Vine and Metron cover pictures, by address
+    url TEXT PRIMARY KEY,
+    print INTEGER NOT NULL,                   -- a 64-bit difference hash, stored signed
+    fetched_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbox (           -- files dropped in the inbox folder, and what Loft made of them
     id        INTEGER PRIMARY KEY,
     path      TEXT NOT NULL UNIQUE,

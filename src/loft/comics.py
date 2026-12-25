@@ -92,3 +92,28 @@ def read_member(path: Path, name: str) -> bytes:
     except Exception as e:
         raise ComicError(f"Couldn't read page {name} of {path.name}: {e}") from e
     raise ComicError(f"{path.name} isn't a comic archive")
+
+
+COVER_NAMES = re.compile(r"cover|^(fc|0+)$", re.I)
+NOT_COVER = re.compile(r"(?<![a-z])(credit|scan|tag|dcp|pyrate|zone|empire)", re.I)   # in the picture's own name
+SMALLEST_COVER = 20 * 1024
+
+
+def cover_page(path: Path) -> str | None:
+    """The page that is the comic's cover, for matching it: one named as the cover, else the first of
+    the first three pages that isn't a scanner's credit page or a tiny picture. None if there's none."""
+    pages = page_names(path)
+    for name in pages:
+        stem = posixpath.splitext(posixpath.basename(name))[0]
+        if COVER_NAMES.search(stem):
+            return name
+    for name in pages[:3]:
+        if NOT_COVER.search(posixpath.basename(name)):
+            continue
+        try:
+            if len(read_member(path, name)) < SMALLEST_COVER:
+                continue
+        except Exception:
+            continue
+        return name
+    return None
