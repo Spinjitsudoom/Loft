@@ -19,6 +19,10 @@ dependencies = [
     "uvicorn[standard]>=0.32",
 ]
 
+[project.optional-dependencies]
+# Reading the text on comic covers in a source install (standalone servers download it as an add-on).
+covertext = ["rapidocr>=3.10", "onnxruntime>=1.32"]
+
 [project.scripts]
 loft = "loft:main"
 

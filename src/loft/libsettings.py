@@ -71,7 +71,8 @@ def get_library(cfg: Config) -> dict:
         "scan_interval_minutes": stored.get("scan_interval_minutes", cfg.scan_interval_minutes),
         "allow_txt": stored.get("allow_txt", False),
         "online_lookups": stored.get("online_lookups", True),
-        "auto_lookup": stored.get("auto_lookup", True),  # new books missing details are looked up after scans
+        "auto_lookup": stored.get("auto_lookup", True),
+        "cover_text": stored.get("cover_text", False),   # read comic covers' text (an add-on Loft downloads)  # new books missing details are looked up after scans
         "join_requests": stored.get("join_requests", False),  # people may ask to join from the sign-in page
         "check_updates": stored.get("check_updates", True),  # ask GitHub every 6 hours for a new version of Loft
         "auto_install": stored.get("auto_install", True),  # a downloaded update installs itself on a quiet night
@@ -316,7 +317,7 @@ def _clean(patch: dict, current: dict, data_dir: Path | None = None) -> dict:
         elif key == "inbox_dir":
             value = _inbox_folder(value, clean.get("books_dirs", current["books_dirs"]))
         elif key in ("allow_txt", "online_lookups", "auto_lookup", "join_requests", "check_updates",
-                     "auto_install"):
+                     "auto_install", "cover_text"):
             if not isinstance(value, bool):
                 raise ValueError(f"{key} must be on or off")
         else:

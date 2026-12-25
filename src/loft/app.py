@@ -25,7 +25,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, comicmeta, covermatch, fixedpage, inbox, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, covermatch, covertext, fixedpage, inbox, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -723,6 +723,20 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                     found[i]["cover_match"] = True
             found = sorted(found, key=lambda c: not c.get("cover_match"))
         return {"matches": found, "unanswered": [{"source": n, "reason": str(e)} for n, e in errors]}
+
+    @app.get("/api/covertext")
+    def covertext_state(_: User = Depends(admin_user)):
+        return covertext.state(cfg)
+
+    @app.post("/api/covertext/install")
+    def covertext_install(_: User = Depends(admin_user)):
+        covertext.install(cfg)
+        return covertext.state(cfg)
+
+    @app.delete("/api/covertext")
+    def covertext_remove(_: User = Depends(admin_user)):
+        covertext.remove(cfg)
+        return covertext.state(cfg)
 
     @app.get("/api/lookup/description")
     def lookup_description(key: str = "", _: User = Depends(current_user)):

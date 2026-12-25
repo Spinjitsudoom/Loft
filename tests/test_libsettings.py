@@ -15,7 +15,7 @@ def titles(cfg):
 def test_defaults_come_from_config(cfg):
     lib = libsettings.get_library(cfg)
     assert lib == {"name": "", "books_dirs": [str(cfg.books_dirs[0])], "upload_dir": str(cfg.books_dirs[0]),
-                   "scan_interval_minutes": cfg.scan_interval_minutes, "allow_txt": False, "online_lookups": True, "auto_lookup": True,
+                   "scan_interval_minutes": cfg.scan_interval_minutes, "allow_txt": False, "online_lookups": True, "auto_lookup": True, "cover_text": False,
                    "google_books": False, "hardcover": False, "isbndb": False, "comicvine": False, "metron": False, "join_requests": False, "check_updates": True, "auto_install": True,
                    "backup_every": "day", "backup_dir": "", "backup_keep": 0, "inbox_dir": "", "sections": [], "sections_suggested": True}
 
