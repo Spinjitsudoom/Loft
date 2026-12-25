@@ -307,6 +307,53 @@ def _why(e: Exception) -> str:
     return getattr(e, "strerror", None) or str(e) or type(e).__name__
 
 
+# ---------- uploading into the inbox ----------
+
+NO_INBOX = "Choose an inbox folder in Library settings first."
+BAD_PATH = "That file’s path can’t be used."
+_UNSAFE = re.compile(r'[<>:"|?*\x00-\x1f]')   # characters Windows can't store in a name
+
+
+def upload_target(cfg: Config, rel: str) -> tuple[Path, Path]:
+    """Where an uploaded file goes: (the hidden name it's written under, its place in the inbox).
+
+    `rel` is the file's path inside the batch, like "1168000/abc.cbz". Folders are made as needed.
+    ValueError carries the plain message."""
+    folder = libsettings.inbox_dir(cfg)
+    if folder is None:
+        raise ValueError(NO_INBOX)
+    raw = rel or ""
+    if not raw or raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:[\\/]", raw):
+        raise ValueError(BAD_PATH)
+    parts = []
+    for part in raw.replace("\\", "/").split("/"):
+        if part in ("", ".", "..") or part.startswith("."):
+            raise ValueError(BAD_PATH)     # hidden parts would never be sorted by the inbox
+        part = _UNSAFE.sub("_", part).rstrip(" .")   # Windows drops trailing dots and spaces
+        if not part:
+            raise ValueError(BAD_PATH)
+        parts.append(part)
+    if parts[0] == COPIES:
+        raise ValueError(BAD_PATH)         # the Copies folder is never walked
+    final = folder.joinpath(*parts)
+    try:
+        inside = final.resolve().is_relative_to(folder.resolve())
+    except OSError:
+        inside = False
+    if not inside:
+        raise ValueError(BAD_PATH)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    temp = final.parent / f".{final.name}.{os.urandom(4).hex()}.uploading"
+    return temp, final
+
+
+def finish_upload(temp: Path, final: Path) -> Path:
+    """Give a completely uploaded file its name; a taken name becomes "name (2)". Never overwrites."""
+    target = _free(final)
+    temp.rename(target)
+    return target
+
+
 def file_one(cfg: Config, row_id: int, details: dict, *, locked: list[str], volume: int | None = None,
              cover_url: str | None = None) -> int:
     """File an inbox file: move it into the upload folder under its tidy name and add it to the library.

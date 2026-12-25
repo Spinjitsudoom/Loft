@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import sqlite3
 import threading
@@ -448,6 +449,34 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
     @app.get("/api/inbox")
     def inbox_list(state: str = "need", page: int = 1, _: User = Depends(admin_user)):
         return _inbox(inbox.listing, state, page)
+
+    @app.put("/api/inbox/upload")
+    async def inbox_upload(request: Request, path: str = "", _: User = Depends(admin_user)):
+        """An admin sends a file into the inbox; the inbox sorts it as usual."""
+        try:
+            temp, final = await run_in_threadpool(inbox.upload_target, cfg, path)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        size = 0
+        try:
+            with temp.open("wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > uploads.MAX_UPLOAD:
+                        raise HTTPException(413, "That file is too big (the most is 2 GB)")
+                    f.write(chunk)
+            if size == 0:
+                raise HTTPException(400, "That file is empty")
+            saved = await run_in_threadpool(inbox.finish_upload, temp, final)
+        except OSError as e:
+            temp.unlink(missing_ok=True)
+            if e.errno == errno.ENOSPC:
+                raise HTTPException(400, "The inbox’s drive is full.")
+            raise HTTPException(400, f"Couldn’t save it: {inbox._why(e)}")
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+        return {"path": saved.relative_to(libsettings.inbox_dir(cfg)).as_posix()}
 
     @app.post("/api/inbox/check", status_code=202)
     def inbox_check(_: User = Depends(admin_user)):

@@ -1,4 +1,5 @@
 """The inbox: batches of books dropped in a folder, worked out and filed by Loft."""
+import time
 import zipfile
 from pathlib import Path
 
@@ -713,3 +714,80 @@ def test_a_refused_key_among_answers_needs_you(cfg, box, comic_db, monkeypatch):
     inbox.run(cfg, now=T)
     inbox.run(cfg, now=T + 61)
     assert list(states(cfg).values()) == ["need"]
+
+
+# ---------- uploading into the inbox ----------
+
+def put(client, rel, body=b"PK\x03\x04 a comic"):
+    return client.put("/api/inbox/upload", params={"path": rel}, content=body)
+
+
+def everything(folder):
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
+
+
+def test_inbox_upload_saves_into_the_inbox(cfg, box, client):
+    r = put(client, "1168000/abc.cbz")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"path": "1168000/abc.cbz"}
+    assert (box / "1168000" / "abc.cbz").read_bytes() == b"PK\x03\x04 a comic"
+    assert everything(box) == ["1168000/abc.cbz"]
+
+
+def test_inbox_upload_refuses_bad_paths(cfg, box, client, tmp_path):
+    before = everything(tmp_path)
+    for bad in ("../x.epub", "/etc/x.epub", "C:\\x.epub", "C:/x.epub", "a/../../x.epub", ".hidden/x.epub",
+                "a/.x.epub", "", "a//", "\\\\srv\\share\\x.epub"):
+        r = put(client, bad)
+        assert r.status_code == 400, (bad, r.text)
+        assert r.json()["detail"] == "That file’s path can’t be used."
+    assert everything(tmp_path) == before
+
+
+def test_inbox_upload_windows_names(cfg, box, client):
+    r = put(client, 'a:b?/c<d>|"e*.epub')
+    assert r.status_code == 200, r.text
+    assert r.json() == {"path": "a_b_/c_d___e_.epub"}
+    assert (box / "a_b_" / "c_d___e_.epub").exists()
+
+
+def test_inbox_upload_never_overwrites(cfg, box, client):
+    put(client, "x.epub", b"one")
+    r = put(client, "x.epub", b"two")
+    assert r.json() == {"path": "x (2).epub"}
+    assert (box / "x.epub").read_bytes() == b"one"
+    assert (box / "x (2).epub").read_bytes() == b"two"
+
+
+def test_inbox_upload_empty_and_no_inbox(cfg, box, client):
+    r = put(client, "x.epub", b"")
+    assert r.status_code == 400 and r.json()["detail"] == "That file is empty"
+    assert everything(box) == []
+    libsettings.update_library(cfg, {"inbox_dir": ""})
+    r = put(client, "x.epub")
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Choose an inbox folder in Library settings first."
+
+
+def test_inbox_upload_cut_off_leaves_nothing(cfg, box, client):
+    def body():
+        yield b"part of a file"
+        raise ConnectionError("cut off")
+    with pytest.raises((ConnectionError, BaseExceptionGroup)):
+        client.put("/api/inbox/upload", params={"path": "cut/x.cbz"}, content=body())
+    time.sleep(0.3)
+    assert [p.name for p in box.rglob("*") if p.is_file()] == []
+
+
+def test_inbox_upload_too_big(cfg, box, client, monkeypatch):
+    from loft import uploads
+    monkeypatch.setattr(uploads, "MAX_UPLOAD", 10)
+    r = put(client, "big.cbz", b"x" * 11)
+    assert r.status_code == 413
+    assert [p.name for p in box.rglob("*") if p.is_file()] == []
+
+
+def test_inbox_upload_admins_only(cfg, box, client):
+    sam = member_client(client)
+    assert put(sam, "x.epub").status_code == 403
+    assert everything(box) == []
