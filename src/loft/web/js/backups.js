@@ -3,6 +3,7 @@
 import { api, esc } from "./api.js";
 import { ago } from "./admin.js";
 import { saved } from "./settings.js";
+import { wireBrowse } from "./folderpick.js";
 
 const EVERY = [["day", "Every day"], ["week", "Every week"], ["off", "Off"]];
 const KEEP = [[0, "A week of daily backups, then weekly"], [5, "The newest 5"], [10, "The newest 10"], [30, "The newest 30"]];
@@ -66,6 +67,7 @@ export function wireBackups(root, redraw) {
     const path = e.target.path.value.trim();
     if (path) save({ backup_dir: path });
   });
+  wireBrowse(panel.querySelector("[data-backup-folder]"));
   panel.querySelector("[data-backup-default]")?.addEventListener("click", () => save({ backup_dir: "" }));
 
   panel.querySelector("[data-backup-now]").addEventListener("click", async (e) => {

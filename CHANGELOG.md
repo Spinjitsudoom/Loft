@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2rc10 (2026-12-25, test build)
+
+- Library settings: a Browse… button beside Add a folder, the inbox folder and Back up to opens a folder
+  picker for the server's folders (names only, hidden folders included), with shortcuts to the home
+  folder, the books folders and the drives. Choosing fills the box and saves it, so the usual checks
+  still apply. Admins only.
+
 ## 0.2.2rc9 (2026-12-25, test build)
 
 - An inbox for batches of books: choose an inbox folder in Library settings, copy a whole batch into

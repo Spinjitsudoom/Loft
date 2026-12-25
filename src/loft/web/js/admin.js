@@ -5,6 +5,7 @@ import { activityLinkHTML } from "./activity.js";
 import { inboxLinkHTML } from "./inbox.js";
 import { overviewHTML } from "./overview.js";
 import { backupsPanelHTML, wireBackups } from "./backups.js";
+import { wireBrowse } from "./folderpick.js";
 import { api, esc, icon } from "./api.js";
 import { state } from "./main.js";
 import { saved } from "./settings.js";
@@ -356,6 +357,8 @@ export async function renderAdmin(main) {
       renderAdmin(main);
     }
   });
+  wireBrowse(main.querySelector("[data-add-dir]"), { already: lib.books_dirs });
+  wireBrowse(main.querySelector("[data-inbox-form]"));
   const inboxError = main.querySelector("[data-inbox-error]");
   main.querySelector("[data-inbox-form]").addEventListener("submit", async (e) => {
     e.preventDefault();

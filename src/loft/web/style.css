@@ -1502,3 +1502,37 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
   .inbox-series, .inbox-title, .inbox-authors { flex-basis: 100%; }
   .inbox-number, .inbox-year { flex: 1 1 40%; }
 }
+
+/* ---------- the folder picker ---------- */
+.folderpick {
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  padding: 22px 22px 18px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--raised); color: var(--ink);
+  box-shadow: 0 24px 60px rgb(0 0 0 / .55);
+}
+.folderpick::backdrop { background: rgb(10 8 6 / .7); }
+.folderpick form { display: flex; flex-direction: column; gap: 12px; height: min(560px, calc(100dvh - 72px)); }
+.folderpick h2 { font: 600 22px/1.2 var(--serif); }
+.fp-places { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-places .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-places .is-here { border-color: var(--brass); color: var(--brass); }
+.fp-bar { display: flex; gap: 8px; align-items: center; }
+.fp-bar input { flex: 1; min-width: 0; }
+.fp-up:disabled { opacity: .4; cursor: default; }
+.fp-list {
+  flex: 1; min-height: 120px; overflow: auto; overscroll-behavior: contain;
+  margin: 0; padding: 4px; list-style: none;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg);
+}
+.fp-list button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  border: 0; border-radius: var(--radius); background: none; color: var(--ink);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.fp-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-list button .icon { flex: none; color: var(--brass); }
+.fp-list button:hover, .fp-list button:focus-visible { background: var(--raised); }
+.fp-empty { padding: 10px; }
+.fp-note { min-height: 1.5em; margin: 0; font-size: 14px; color: var(--brass); }
+.fp-note.is-bad { color: #e8a48a; }
+.fp-actions { display: flex; justify-content: flex-end; gap: 10px; }

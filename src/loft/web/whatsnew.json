@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.2rc10",
+    "date": "2026-12-25",
+    "new": [
+      {
+        "title": "Browse for folders",
+        "text": "Library settings has a Browse… button beside Add a folder, the inbox folder and Back up to. It shows the server’s folders, hidden ones too, with shortcuts to your home folder, your books folders and your drives, so you can pick a folder instead of typing its path."
+      }
+    ]
+  },
+  {
     "version": "0.2.2rc9",
     "date": "2026-12-25",
     "new": [
