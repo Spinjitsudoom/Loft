@@ -803,3 +803,72 @@ def test_inboxer_comes_back_for_files_that_were_waiting(cfg, box, make_epub, onl
     while time.time() < deadline and states(cfg).get(f"{HASH}.epub") != "filed":
         time.sleep(0.2)
     assert states(cfg) == {f"{HASH}.epub": "filed"}
+
+
+def test_inbox_upload_folder_clash_is_a_plain_refusal(cfg, box, client):
+    put(client, "Book", b"a file called Book")
+    r = put(client, "Book/x.epub")
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"].startswith("Couldn’t save it")
+
+
+def test_inbox_upload_missing_inbox_folder_is_not_made_again(cfg, box, client):
+    box.rmdir()
+    r = put(client, "a/x.epub")
+    assert r.status_code == 400
+    assert r.json()["detail"] == "The inbox folder isn’t there."
+    assert not box.exists()
+
+
+def test_inbox_upload_long_names_fit(cfg, box, client):
+    name = "x" * 236 + ".epub"       # 241 characters: fine for a name, too long with a suffix added
+    r = put(client, f"batch/{name}")
+    assert r.status_code == 200, r.text
+    assert (box / "batch" / name).is_file()
+
+
+def test_inbox_upload_too_big_is_refused_before_anything_is_made(cfg, box, client, monkeypatch):
+    from loft import uploads
+    monkeypatch.setattr(uploads, "MAX_UPLOAD", 10)
+    r = put(client, "deep/big.cbz", b"x" * 11)
+    assert r.status_code == 413
+    assert list(box.iterdir()) == []
+
+
+def test_inbox_upload_writes_off_the_main_loop(cfg, box, client, monkeypatch):
+    """A slow drive (a stalled network share) mustn't hold up everyone else's requests."""
+    import asyncio
+    import httpx
+    monkeypatch.setattr(inbox, "write_chunk", lambda f, chunk: (time.sleep(1.0), f.write(chunk)))
+    token = client.post("/api/login", json={"username": "admin", "password": "longpassword"}).json()["token"]
+
+    async def race():
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://loft") as ac:
+            async def body():
+                yield b"PK\x03\x04 slow"
+            upload = asyncio.create_task(ac.put("/api/inbox/upload", params={"path": "slow.cbz"}, content=body(),
+                                                headers={"authorization": f"Bearer {token}"}))
+            await asyncio.sleep(0.3)
+            started = time.monotonic()
+            ping = await ac.get("/api/ping")
+            waited = time.monotonic() - started
+            done = await upload
+            return ping.status_code, waited, done.status_code
+    ping, waited, done = asyncio.run(race())
+    assert (ping, done) == (200, 200)
+    assert waited < 0.5
+
+
+def test_inboxer_stops_coming_back_without_progress(cfg, box, make_epub, online, monkeypatch):
+    """A file that never settles (a 1980 date) mustn't make the inbox re-read itself every minute."""
+    import os
+    monkeypatch.setattr(inbox, "SETTLE", 0.3)
+    p = make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    os.utime(p, (315532800, 315532800))     # 1980-01-01, as old archives often are
+    passes = []
+    real = inbox.run
+    monkeypatch.setattr(inbox, "run", lambda cfg, now=None: passes.append(1) or real(cfg, now))
+    inbox.Inboxer(cfg).trigger()
+    time.sleep(6)       # three comebacks' worth at SETTLE + 2
+    assert len(passes) <= 2

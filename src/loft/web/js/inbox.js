@@ -194,9 +194,13 @@ export async function renderInbox(main) {
   </section>`;
 
   const page = main.querySelector(".inbox-page");
+  // Something typed into a card is never thrown away by a redraw.
+  page.addEventListener("input", (e) => { if (!e.target.closest("[data-upload]")) page.dataset.edited = "1"; });
   wireUpload(main.querySelector("[data-upload]"), {
-    // once a batch is sent, show what the inbox made of it (if the page is still open)
-    onDone: () => setTimeout(() => { if (document.body.contains(page)) renderInbox(main); }, 4000),
+    // once a batch is sent, show what the inbox made of it (if the page is still open and untouched)
+    onDone: () => setTimeout(() => {
+      if (document.body.contains(page) && !page.dataset.edited) renderInbox(main);
+    }, 4000),
   });
   const needBox = main.querySelector('[data-list="need"]');
   if (needBox) wireList(needBox, "need", first, s.waiting_for);

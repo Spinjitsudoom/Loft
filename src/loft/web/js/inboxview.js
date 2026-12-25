@@ -80,23 +80,50 @@ export function progressLine(sent, total, bytesSent, bytesTotal) {
   return `${sent.toLocaleString("en")} of ${total.toLocaleString("en")} sent, ${n(bytesSent)} of ${n(bytesTotal)} ${unit}`;
 }
 
-/** Every file under dropped files and folders, with its path inside the drop. */
+/** Every file under dropped files and folders, with its path inside the drop, and the paths of
+ * anything that couldn't be read (a vanished file, a folder Loft isn't allowed into). */
 export async function fromEntries(entries) {
-  const out = [];
+  const files = [];
+  const unreadable = [];
   const walk = async (entry, prefix) => {
-    if (entry.isFile) {
-      const f = await new Promise((ok, bad) => entry.file(ok, bad));
-      f.relPath = prefix + entry.name;
-      out.push(f);
-    } else if (entry.isDirectory) {
-      const reader = entry.createReader();
-      for (;;) {   // readEntries gives a folder's entries in batches (100 in Chrome) until it gives none
-        const batch = await new Promise((ok, bad) => reader.readEntries(ok, bad));
-        if (!batch.length) break;
-        for (const child of batch) await walk(child, `${prefix}${entry.name}/`);
+    const path = prefix + entry.name;
+    try {
+      if (entry.isFile) {
+        const f = await new Promise((ok, bad) => entry.file(ok, bad));
+        f.relPath = path;
+        files.push(f);
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        for (;;) {   // readEntries gives a folder's entries in batches (100 in Chrome) until it gives none
+          const batch = await new Promise((ok, bad) => reader.readEntries(ok, bad));
+          if (!batch.length) break;
+          for (const child of batch) await walk(child, `${path}/`);
+        }
       }
+    } catch {
+      unreadable.push(path);
     }
   };
   for (const entry of entries) await walk(entry, "");
-  return out;
+  return { files, unreadable };
+}
+
+const MOST = 2 * 1024 ** 3;   // the server's limit per file
+
+/** Why a file won't be sent at all, or "". */
+export function precheck(file) {
+  if (file.size === 0) return "That file is empty";
+  if (file.size > MOST) return "That file is too big (the most is 2 GB)";
+  return "";
+}
+
+const EVERY_FILE = new Set([
+  "Choose an inbox folder in Library settings first.",
+  "The inbox folder isn’t there.",
+  "The inbox’s drive is full.",
+]);
+
+/** Whether an error would hit every later file too, so the batch should stop. */
+export function stopsAll(status, detail) {
+  return status === 401 || status === 403 || EVERY_FILE.has(detail);
 }

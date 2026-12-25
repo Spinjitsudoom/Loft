@@ -8,7 +8,7 @@
 // tells Chromium to treat that one address as secure; from the next start it opens offline too,
 // onto the books downloaded in it.
 
-const { app, BrowserWindow, ipcMain, Menu, net, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { startUpdates } = require("./updater");
@@ -127,6 +127,16 @@ function createWindow() {
     showStart(`Couldn’t reach ${(readSettings().server || "").replace(/^https?:\/\//, "")}. Is the server running? Try again, or enter another address.`);
   });
   // The page title is the library's name: keep the window's in step.
+  // The page asks to stay while files are still being sent to the inbox. Electron shows no question
+  // of its own (it would just refuse to close, quit, update or switch servers), so ask here.
+  win.webContents.on("will-prevent-unload", (e) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: "question", buttons: ["Leave", "Stay"], defaultId: 1, cancelId: 1,
+      title: "Loft", message: "Loft is still sending files to the inbox.",
+      detail: "If you leave now, the file being sent stops. The ones already sent stay in the inbox.",
+    });
+    if (choice === 0) e.preventDefault();   // here, preventDefault means "leave anyway"
+  });
   win.webContents.on("page-title-updated", (e, title) => { e.preventDefault(); win.setTitle(title || "Loft"); });
   openServer();
 }

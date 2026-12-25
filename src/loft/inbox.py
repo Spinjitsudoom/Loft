@@ -311,6 +311,7 @@ def _why(e: Exception) -> str:
 
 NO_INBOX = "Choose an inbox folder in Library settings first."
 BAD_PATH = "That file’s path can’t be used."
+MISSING = "The inbox folder isn’t there."
 _UNSAFE = re.compile(r'[<>:"|?*\x00-\x1f]')   # characters Windows can't store in a name
 
 
@@ -322,6 +323,8 @@ def upload_target(cfg: Config, rel: str) -> tuple[Path, Path]:
     folder = libsettings.inbox_dir(cfg)
     if folder is None:
         raise ValueError(NO_INBOX)
+    if not folder.is_dir():
+        raise ValueError(MISSING)          # an unmounted share: never fill the disk under it
     raw = rel or ""
     if not raw or raw.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:[\\/]", raw):
         raise ValueError(BAD_PATH)
@@ -342,9 +345,25 @@ def upload_target(cfg: Config, rel: str) -> tuple[Path, Path]:
         inside = False
     if not inside:
         raise ValueError(BAD_PATH)
-    final.parent.mkdir(parents=True, exist_ok=True)
-    temp = final.parent / f".{final.name}.{os.urandom(4).hex()}.uploading"
+    try:
+        final.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise ValueError(f"Couldn’t save it: {_why(e)}") from None
+    temp = final.parent / f".upload-{os.urandom(6).hex()}.uploading"   # short: a long name must still fit
     return temp, final
+
+
+def write_chunk(f, chunk: bytes) -> None:
+    """Write part of an upload (on a worker thread: the inbox may be a slow network share)."""
+    f.write(chunk)
+
+
+def drop_temp(temp: Path) -> None:
+    """Remove a half-sent upload, whatever state its drive is in."""
+    try:
+        temp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def finish_upload(temp: Path, final: Path) -> Path:
@@ -728,6 +747,7 @@ class Inboxer:
 
     def _loop(self) -> None:
         again = None     # when files were left waiting to settle, come back for them by itself
+        last = None      # ...but only while passes change something (a 1980 date never settles)
         while True:
             self._wake.wait(timeout=again)
             self._wake.clear()
@@ -737,8 +757,9 @@ class Inboxer:
                 counts = run(self.cfg)
                 if counts.get("filed") and self._after:
                     self._after()
-                if counts.get("waiting"):
+                if counts.get("waiting") and counts != last:
                     again = SETTLE + 2
+                last = counts
             except Exception:
                 log.exception("Working through the inbox failed")
             finally:

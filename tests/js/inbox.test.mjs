@@ -76,10 +76,40 @@ test("fromEntries reads a dropped folder in full, past the browser's batches of 
     createReader: () => { let i = 0; return { readEntries: (ok) => { ok(children.slice(i, i + 100)); i += 100; } }; },
   });
   const kids = Array.from({ length: 150 }, (_, n) => file(`f${n}.cbz`));
-  const got = await fromEntries([dir("1168000", [...kids, dir("sub", [file("x.epub")])]), file("loose.pdf")]);
+  const { files: got, unreadable } = await fromEntries([dir("1168000", [...kids, dir("sub", [file("x.epub")])]), file("loose.pdf")]);
+  assert.deepEqual(unreadable, []);
   assert.equal(got.length, 152);
   assert.equal(got[0].relPath, "1168000/f0.cbz");
   assert.ok(got.some((f) => f.relPath === "1168000/f149.cbz"));
   assert.ok(got.some((f) => f.relPath === "1168000/sub/x.epub"));
   assert.equal(got.at(-1).relPath, "loose.pdf");
+});
+
+import { precheck, stopsAll } from "../../src/loft/web/js/inboxview.js";
+
+test("fromEntries lists what it can't read instead of dropping the whole folder", async () => {
+  const ok = { isFile: true, name: "a.cbz", file: (res) => res({ name: "a.cbz", size: 1 }) };
+  const gone = { isFile: true, name: "gone.cbz", file: (res, rej) => rej(new Error("NotFoundError")) };
+  const shut = { isDirectory: true, name: "shut", createReader: () => ({ readEntries: (res, rej) => rej(new Error("denied")) }) };
+  const box = { isDirectory: true, name: "batch", createReader: () => { let done = false;
+    return { readEntries: (res) => { res(done ? [] : [ok, gone, shut]); done = true; } }; } };
+  const got = await fromEntries([box]);
+  assert.deepEqual(got.files.map((f) => f.relPath), ["batch/a.cbz"]);
+  assert.deepEqual(got.unreadable, ["batch/gone.cbz", "batch/shut"]);
+});
+
+test("precheck turns away empty and too-big files before sending", () => {
+  assert.equal(precheck({ size: 0 }), "That file is empty");
+  assert.equal(precheck({ size: 2 * 1024 ** 3 + 1 }), "That file is too big (the most is 2 GB)");
+  assert.equal(precheck({ size: 5 }), "");
+});
+
+test("stopsAll spots errors every later file would hit too", () => {
+  assert.equal(stopsAll(401, "Sign in"), true);
+  assert.equal(stopsAll(403, "Only an admin can do that"), true);
+  assert.equal(stopsAll(400, "Choose an inbox folder in Library settings first."), true);
+  assert.equal(stopsAll(400, "The inbox folder isn’t there."), true);
+  assert.equal(stopsAll(400, "The inbox’s drive is full."), true);
+  assert.equal(stopsAll(400, "That file’s path can’t be used."), false);
+  assert.equal(stopsAll(0, "It didn’t send"), false);
 });

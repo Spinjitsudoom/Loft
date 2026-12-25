@@ -1550,6 +1550,7 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .inbox-up-line { font-variant-numeric: tabular-nums; }
 .inbox-up-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .inbox-up-failed summary { cursor: pointer; color: #e8a48a; }
+.inbox-up-halt { color: #e8a48a; }
 .inbox-up-failed ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
 .inbox-up-failed li { overflow-wrap: anywhere; }
 .inbox-up-actions { display: flex; gap: 8px; }
