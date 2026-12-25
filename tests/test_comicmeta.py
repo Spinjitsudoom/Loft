@@ -120,3 +120,64 @@ def test_book_hints_prefer_the_file(cfg):
     bid = _book_with_file(cfg, cbz(cfg.books_dirs[0] / PINOCCHIO_NAME), published="1939")
     hints = comicmeta.book_hints(cfg, bid)
     assert (hints.year, hints.publisher, hints.series) == (1962, "Dell", "Four Color")
+
+
+# ---------- loose names, and names from inside the archive (the inbox) ----------
+
+import pytest  # noqa: E402
+
+from loft.comicmeta import Hints, inner_name, name_sure, parse_name  # noqa: E402
+
+LOOSE = [
+    ("Valor 003 (EC - Aug 1955) (no ibc) (Ontology)", Hints("Valor", "3", 1955, 8, "EC")),
+    ("Valiant 053 [1963-10-05] [TUBCBG]", Hints("Valiant", "53", 1963, 10)),
+    ("Uncanny X-Men 142 (2)", Hints("Uncanny X-Men", "142")),
+    ("World of Warcraft #08", Hints("World of Warcraft", "8")),
+    ("Extracurricular Activities 001 (2011) (Digital) (Shadowcat-Empire)", Hints("Extracurricular Activities", "1", 2011)),
+    ("Approved for Adoption Vol. 02", Hints("Approved for Adoption", "", None, None, "", 2)),
+    ("Little Lulu 025 Jul 1950", Hints("Little Lulu", "25", 1950, 7)),
+    ("X-Men v2 012 (1992)", Hints("X-Men", "12", 1992, None, "", 2)),
+    ("The Valiant Era Companion (1994-03) (digital) (d'argh-Empire)", Hints("The Valiant Era Companion", "", 1994, 3)),
+    ("Valiant Annual 1972", Hints("Valiant Annual", "", 1972)),
+    ("Vagabond v11 c100 - The Real Thing", Hints("Vagabond", "100", None, None, "", 11)),
+    ("uwasa_no_midori-kun_v03_ch15_[SW_SL]", Hints("uwasa no midori-kun", "15", None, None, "", 3)),
+    ("U.S.Avengers 002 David Nakayama Variant", Hints("U.S.Avengers", "2")),
+    ("Valiant 0296 [1968-06-01]", Hints("Valiant", "296", 1968, 6)),
+]
+
+
+@pytest.mark.parametrize("name, hints", LOOSE)
+def test_loose_names(name, hints):
+    meta, found = parse_name(name)
+    assert found == hints
+    assert meta.series == hints.series
+    assert meta.title == (f"{hints.series} #{hints.number}" if hints.number else hints.series)
+
+
+@pytest.mark.parametrize("name", ["0001", "001", "9232114fcf5d3f3465bc97ca214596f0", "", "  (2011) "])
+def test_no_name_in_these(name):
+    assert parse_name(name) is None
+
+
+def test_inner_names(tmp_path):
+    def cbz(name, members):
+        p = tmp_path / name
+        with zipfile.ZipFile(p, "w") as z:
+            for m in members:
+                z.writestr(m, b"x")
+        return p
+    assert inner_name(cbz("a.cbz", ["Valor 003 (EC - Aug 1955)/01.jpg", "Valor 003 (EC - Aug 1955)/02.jpg"])) \
+        == "Valor 003 (EC - Aug 1955)"
+    assert inner_name(cbz("b.cbz", ["Valiant 053 [1963-10-05] - 01.jpg", "Valiant 053 [1963-10-05] - 02.jpg",
+                                    "Valiant 053 [1963-10-05] - 03.jpg"])) == "Valiant 053 [1963-10-05]"
+    assert inner_name(cbz("c.cbz", ["001.jpg", "002.jpg"])) == ""
+    assert inner_name(cbz("d.cbz", ["0001/001.jpg", "0001/002.jpg"])) == ""
+    broken = tmp_path / "e.cbz"
+    broken.write_bytes(b"PK\x03\x04 not really")
+    assert inner_name(broken) == ""
+
+
+def test_name_sure():
+    assert name_sure(Hints("Valor", "3", 1955))
+    assert not name_sure(Hints("UXM", "250"))
+    assert not name_sure(Hints("Valiant Annual", "", 1972))

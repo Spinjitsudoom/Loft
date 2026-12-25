@@ -133,6 +133,113 @@ def _from_name(path: Path) -> tuple[FileMeta, Hints]:
     return FileMeta(title=title_from_filename(path), title_from_name=True), Hints()
 
 
+# ---------- loose names: scene names, archive folders and page names (the inbox) ----------
+
+BRACKETS = re.compile(r"\s*[\(\[]([^\)\]]*)[\)\]]")
+YEAR = r"(19\d\d|20\d\d)"
+DATE = re.compile(rf"\b{YEAR}(?:-(\d{{1,2}}))?(?:-(\d{{1,2}}))?\b")
+PUBLISHER_MONTH = re.compile(rf"^\s*(?P<pub>[^-]+?)\s+-\s+(?P<mon>[A-Za-z]{{3}})[a-z]*\.?\s+{YEAR}\s*$")
+MONTH_YEAR = re.compile(rf"\b(?P<mon>[A-Za-z]{{3}})[a-z]*\.?\s+{YEAR}\b")
+TRAILING_DATE = re.compile(rf"\s+(?:(?P<mon>[A-Za-z]{{3}})[a-z]*\.?\s+)?(?P<year>{YEAR[1:-1]})$")
+TRAILING_YEAR = re.compile(rf"\s+(?P<mon>)(?P<year>{YEAR[1:-1]})$")
+VOLUME = re.compile(r"(?:\s+|(?<=\s))(?:vol\.?|v)\s*(\d{1,3})\b", re.I)
+NUMBER = re.compile(r"\s+#?(\d{1,4}(?:\.\d+)?)$")
+CHAPTER = re.compile(r"\s+c(?:h(?:apter)?)?\.?\s*(\d{1,4}(?:\.\d+)?)\b", re.I)
+MIDDLE_NUMBER = re.compile(r"\s+#?(\d{1,4}(?:\.\d+)?)\s+(?=[^\W\d_])")
+HASHLIKE = re.compile(r"^[0-9a-f]{32}$", re.I)
+
+
+def _year(text: str) -> int | None:
+    import datetime
+    y = int(text)
+    return y if 1900 <= y <= datetime.date.today().year + 1 else None
+
+
+def parse_name(text: str) -> tuple[FileMeta, Hints] | None:
+    """A comic's series, number, year, month, publisher and volume from a loose name ("Valor 003
+    (EC - Aug 1955) (no ibc)", "Valiant 053 [1963-10-05]", "Uncanny X-Men 142 (2)"). None when no
+    series can be read (only digits, or a hash). A bracketed "(2)" is a copy marker, never a number."""
+    s = " ".join((text or "").replace("_", " ").split())
+    if not s or HASHLIKE.match(s):
+        return None
+    year = month = None
+    publisher = ""
+    for group in BRACKETS.findall(s):
+        g = group.strip()
+        if re.fullmatch(r"\d{1,2}", g):
+            continue  # "(2)": a copy
+        pm = PUBLISHER_MONTH.match(g)
+        if pm and year is None and _year(pm[3]):
+            publisher, month, year = pm["pub"].strip(), MONTHS.get(pm["mon"].lower()), _year(pm[3])
+            continue
+        d = DATE.search(g)
+        if d and year is None and _year(d[1]):
+            year = _year(d[1])
+            mm = MONTH_YEAR.search(g)
+            month = int(d[2]) if d[2] and 1 <= int(d[2]) <= 12 else MONTHS.get(mm["mon"].lower()) if mm else None
+    base = BRACKETS.sub("", s).strip(" -_:")
+    td = TRAILING_DATE.search(base)
+    if td and td["mon"] and td["mon"].lower() not in MONTHS:
+        td = TRAILING_YEAR.search(base)   # "Valiant Annual 1972": "Ann" isn't a month
+    if td and _year(td["year"]):
+        if year is None:
+            year, month = _year(td["year"]), MONTHS.get((td["mon"] or "").lower())
+        base = base[:td.start()].strip(" -_:")
+    volume = None
+    v = VOLUME.search(base)
+    if v:
+        volume = int(v[1])
+        base = (base[:v.start()] + base[v.end():]).strip(" -_:")
+    number = ""
+    chapter = CHAPTER.search(base)
+    n = NUMBER.search(base)
+    mid = MIDDLE_NUMBER.search(base)
+    if chapter:   # manga: "Vagabond v11 c100 - The Real Thing"
+        number, base = _number(chapter[1]), base[:chapter.start()].strip(" -_:")
+    elif n:
+        number, base = _number(n[1]), base[:n.start()].strip(" -_:")
+    elif mid and not (len(mid[1]) == 4 and _year(mid[1])):   # "U.S.Avengers 002 David Nakayama Variant"
+        number, base = _number(mid[1]), base[:mid.start()].strip(" -_:")
+    series = base.strip()
+    if not series or not re.search(r"[^\W\d_]", series) or HASHLIKE.match(series):
+        return None
+    meta = FileMeta(title=f"{series} #{number}" if number else series, series=series,
+                    series_index=_index(number), published=_date(year, month), publisher=publisher)
+    return meta, Hints(series, number, year, month, publisher, volume)
+
+
+def name_sure(h: Hints) -> bool:
+    """A name that says the series, the number and the year is enough to file a comic by."""
+    return bool(h.series and h.number and h.year)
+
+
+def inner_name(path: Path) -> str:
+    """The name a comic archive gives itself inside: its single top folder, else the name its page files
+    share ("Valiant 053 [1963-10-05] - 01.jpg" gives "Valiant 053 [1963-10-05]"). "" when it only
+    numbers its pages, or can't be read."""
+    try:
+        names = [n for n in comics.member_names(path) if "__macosx" not in n.lower()]
+    except Exception:
+        return ""
+    files = [n.replace("\\", "/") for n in names if not posixpath.basename(n).startswith(".")]
+    tops = {n.split("/", 1)[0] for n in files}
+    if files and len(tops) == 1 and all("/" in n for n in files):
+        top = tops.pop().strip()
+        if re.search(r"[^\W\d_]", top) and not HASHLIKE.match(top):
+            return top
+    stems = sorted(posixpath.splitext(posixpath.basename(n))[0] for n in files if comics._is_page(n))
+    if not stems:
+        return ""
+    first, last = stems[0], stems[-1]
+    i = 0
+    while i < min(len(first), len(last)) and first[i] == last[i]:
+        i += 1
+    shared = first[:i] if len(stems) > 1 else re.sub(r"[\s_-]*\d+$", "", first)
+    shared = re.sub(r"\d+$", "", shared) if len(stems) > 1 and i < len(first) and first[i:i + 1].isdigit() else shared
+    shared = shared.strip(" -_.")
+    return shared if re.search(r"[^\W\d_]", shared) else ""
+
+
 def read(path: Path) -> tuple[FileMeta, Hints]:
     """The comic's details and lookup hints: ComicInfo.xml first, the file name filling what's empty."""
     named, named_hints = _from_name(path)
