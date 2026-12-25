@@ -167,3 +167,145 @@ def test_names_in_order(box, tmp_path):
     assert inbox.names(p, box, comic=True) == ["Tom Strong 16"]
     named = comic(box / "Valiant 477.cbz", ["Valiant 477 (1966)/01.jpg"])
     assert inbox.names(named, box, comic=True) == ["Valiant 477", "Valiant 477 (1966)"]
+
+
+# ---------- filing, and copies ----------
+
+import json  # noqa: E402
+import os  # noqa: E402
+
+from loft.db import session  # noqa: E402
+
+
+def book_row(cfg, book_id):
+    with session(cfg.db_path) as con:
+        return dict(con.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone())
+
+
+def files_of(cfg, book_id):
+    with session(cfg.db_path) as con:
+        return [dict(r) for r in con.execute("SELECT * FROM book_files WHERE book_id = ? ORDER BY id", (book_id,))]
+
+
+def row(cfg, row_id):
+    with session(cfg.db_path) as con:
+        return dict(con.execute("SELECT * FROM inbox WHERE id = ?", (row_id,)).fetchone())
+
+
+def details(title="Spirit Eyes", authors=("Lynn Hones",), **more):
+    return {"title": title, "authors": list(authors), "series": "", "series_index": None, "description": "",
+            "publisher": "", "published": "", "language": "", "tags": [], **more}
+
+
+def test_book_filed_under_author_and_title(cfg, box, make_epub):
+    p = make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    rid = inbox.remember(cfg, p, "epub")
+    bid = inbox.file_one(cfg, rid, details(), locked=[])
+    target = cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub"
+    assert target.is_file() and not p.exists()
+    b = book_row(cfg, bid)
+    assert b["title"] == "Spirit Eyes" and json.loads(b["locked"]) == []
+    assert files_of(cfg, bid)[0]["path"] == str(target) and files_of(cfg, bid)[0]["root"] == str(cfg.books_dirs[0])
+    assert row(cfg, rid)["state"] == "filed"
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT state FROM autofill WHERE book_id = ?", (bid,)).fetchone()["state"] == "waiting"
+
+
+def test_comic_filed_under_series(cfg):
+    up = cfg.books_dirs[0]
+    d = details("Valor #3", [], series="Valor", series_index=3.0)
+    assert inbox.destination(up, d, True, "cbz") == up / "Valor" / "Valor #003.cbz"
+    d = details("Approved for Adoption #5", [], series="Approved for Adoption", series_index=5.0)
+    assert inbox.destination(up, d, True, "cbz", volume=2) == \
+        up / "Approved for Adoption v2" / "Approved for Adoption v2 #005.cbz"
+    assert inbox.destination(up, details("X", [], series="Saga", series_index=12.5), True, "cbr") == up / "Saga" / "Saga #012.5.cbr"
+    assert inbox.destination(up, details("Annual", [], series="Valor"), True, "cbz") == up / "Valor" / "Annual.cbz"
+
+
+def test_extension_follows_the_content(cfg, box, make_cbz):
+    p = make_cbz(box / f"{HASH}.cbr")
+    rid = inbox.remember(cfg, p, "cbz")
+    bid = inbox.file_one(cfg, rid, details("Valor #3", [], series="Valor", series_index=3.0), locked=[])
+    assert files_of(cfg, bid)[0]["path"].endswith("Valor #003.cbz")
+
+
+def test_taken_names_get_a_number(cfg, box, make_epub):
+    first = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    second = make_epub(box / "b.epub", title="Spirit Eyes", author="Lynn Hones", description="other")
+    inbox.file_one(cfg, inbox.remember(cfg, first, "epub"), details(), locked=[])
+    bid = inbox.file_one(cfg, inbox.remember(cfg, second, "epub"), details(), locked=[])
+    folder = cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes"
+    assert (folder / "Spirit Eyes.epub").is_file() and (folder / "Spirit Eyes (2).epub").is_file()
+    assert files_of(cfg, bid)[0]["path"] == str(folder / "Spirit Eyes (2).epub")
+
+
+def test_failed_move_keeps_the_original(cfg, box, make_epub, monkeypatch):
+    p = make_epub(box / f"{HASH}.epub", title="Spirit Eyes", author="Lynn Hones")
+    rid = inbox.remember(cfg, p, "epub")
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(os, "rename", full)
+    with pytest.raises(ValueError, match="No space left"):
+        inbox.file_one(cfg, rid, details(), locked=[])
+    assert p.is_file()
+    assert row(cfg, rid)["state"] == "failed" and "No space left" in row(cfg, rid)["reason"]
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT COUNT(*) FROM books").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("title", ["CON", "a/b", "..", "x" * 300, "<>:\"|?*"])
+def test_names_are_safe(cfg, title):
+    up = cfg.books_dirs[0]
+    target = inbox.destination(up, details(title, ["../../etc"]), False, "epub")
+    assert target.resolve().is_relative_to(up.resolve())
+    assert all(len(part) <= 255 for part in target.parts)
+
+
+def test_exact_copy_goes_to_copies(cfg, box, make_epub):
+    p = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, p, "epub"), details(), locked=[])
+    again = box / "again.epub"
+    again.write_bytes((cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub").read_bytes())
+    assert inbox.find_copy(cfg, again, again.stat().st_size) == bid
+    rid = inbox.remember(cfg, again, "epub")
+    moved = inbox.to_copies(cfg, rid)
+    assert moved == box / "Copies" / "again.epub" and moved.is_file() and not again.exists()
+    assert row(cfg, rid)["state"] == "copy" and row(cfg, rid)["path"] == str(moved)
+
+
+def test_same_book_other_format(cfg, box, make_epub):
+    first = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, first, "epub"), details(), locked=[])
+    other = box / f"{HASH}.azw3"
+    other.write_bytes(b"\0" * 60 + b"BOOKMOBI" + b"\0" * 300)
+    assert inbox.same_book(cfg, details(), False, Hints()) == bid
+    assert inbox.same_book(cfg, details("Spirit Eyes", ["Somebody Else"]), False, Hints()) is None
+    rid = inbox.remember(cfg, other, "azw3", same_book=bid)
+    assert inbox.attach(cfg, rid) == bid
+    paths = [f["path"] for f in files_of(cfg, bid)]
+    assert paths[1] == str(cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.azw3")
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT COUNT(*) FROM books").fetchone()[0] == 1
+
+
+def test_same_comic_by_series_and_number(cfg, box, make_cbz):
+    p = make_cbz(box / "a.cbz")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, p, "cbz"), details("Valor #3", [], series="Valor", series_index=3.0), locked=[])
+    assert inbox.same_book(cfg, details("Valor #3", [], series="valor", series_index=3.0), True, Hints()) == bid
+    assert inbox.same_book(cfg, details("Valor #4", [], series="Valor", series_index=4.0), True, Hints()) is None
+
+
+def test_hand_filing_locks_only_what_was_seen(cfg, box, make_epub):
+    p = make_epub(box / f"{HASH}.epub", title=HASH, author="")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, p, "epub"), details(), locked=["title", "authors"])
+    assert sorted(json.loads(book_row(cfg, bid)["locked"])) == ["authors", "title"]
+
+
+def test_credit_from_a_match_is_kept(cfg, box, make_cbz):
+    p = make_cbz(box / "a.cbz")
+    d = details("Valiant #477", ["Tom Tully"], series="Valiant", series_index=477.0,
+                details_source="Comic Vine", details_link="https://comicvine.gamespot.com/v/4000-1/")
+    bid = inbox.file_one(cfg, inbox.remember(cfg, p, "cbz"), d, locked=[])
+    b = book_row(cfg, bid)
+    assert b["details_source"] == "Comic Vine" and b["details_link"].startswith("https://comicvine")

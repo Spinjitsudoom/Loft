@@ -8,22 +8,32 @@ by an admin on the Inbox page.
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import json
 import logging
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import autofill, comicmeta, libsettings, lookups
+from . import autofill, comicmeta, libsettings, lookups, openlibrary
 from .comicmeta import Hints
 from .config import Config
-from .editing import FIELDS
+from .covers import extract_cover
+from .db import session
+from .editing import CREDIT, FIELDS
 from .filemeta import FileMeta, read_file_meta
 from .openlibrary import LookupFailed
+from .scanner import _Found, _scan_lock, _set_cover, _upsert_file, _write_book
 from .sniff import is_hash
+from .uploads import safe_name
 
 log = logging.getLogger(__name__)
 
 COMICS = {"cbz", "cbr", "cb7"}
+COPIES = "Copies"   # the inbox's own folder for copies, never walked
 JUNK_TITLES = {"unknown", "untitled", "calibre", "none", "null", "book", "ebook", "title", "document"}
 
 
@@ -169,3 +179,234 @@ def identify(cfg: Config, path: Path, fmt: str, inbox: Path) -> Identity:
     if fmt in COMICS:
         return _comic(cfg, path, inbox)
     return _book(cfg, path, fmt, inbox)
+
+
+# ---------- filing, and copies ----------
+
+def remember(cfg: Config, path: Path, fmt: str | None, *, state: str = "waiting", same_book: int | None = None) -> int:
+    """The inbox row for a file (made, or brought up to date), by its path. Returns its id."""
+    st = path.stat()
+    now = time.time()
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO inbox(path, size, mtime, seen_at, state, fmt, same_book) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(path) DO UPDATE SET fmt = excluded.fmt, state = excluded.state, "
+                    "same_book = excluded.same_book",
+                    (str(path), st.st_size, st.st_mtime, now, state, fmt, same_book))
+        return con.execute("SELECT id FROM inbox WHERE path = ?", (str(path),)).fetchone()["id"]
+
+
+def _row(cfg: Config, row_id: int) -> dict:
+    with session(cfg.db_path) as con:
+        r = con.execute("SELECT * FROM inbox WHERE id = ?", (row_id,)).fetchone()
+    if r is None:
+        raise LookupError("That file isn’t in the inbox any more")
+    return dict(r)
+
+
+def _set(cfg: Config, row_id: int, **values) -> None:
+    with session(cfg.db_path) as con:
+        con.execute(f"UPDATE inbox SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?", (*values.values(), row_id))
+
+
+def _number_text(index) -> str:
+    """3.0 is "003", 12.5 is "012.5"."""
+    n = float(index)
+    if n.is_integer():
+        return f"{int(n):03d}"
+    whole, _, part = f"{n}".partition(".")
+    return f"{int(whole):03d}.{part}"
+
+
+def destination(upload_dir: Path, details: dict, comic: bool, fmt: str, volume: int | None = None) -> Path:
+    """Where a file is filed: Author/Title/Title.ext for a book; Series/Series #003.ext for a comic
+    (Series v2/… with a volume; Series/Title.ext without a number). Never outside the upload folder."""
+    title = safe_name(details.get("title") or "", "Untitled")
+    series = (details.get("series") or "").strip()
+    if comic and series:
+        folder_name = safe_name(f"{series} v{volume}" if volume else series, "Untitled")
+        index = details.get("series_index")
+        name = f"{folder_name} #{_number_text(index)}" if index is not None else title
+        target = upload_dir / folder_name / f"{safe_name(name, 'Untitled')}.{fmt}"
+    else:
+        author = safe_name((details.get("authors") or [""])[0], "Unknown author")
+        target = upload_dir / author / title / f"{title}.{fmt}"
+    if not target.resolve().is_relative_to(upload_dir.resolve()):
+        raise ValueError("That title or author can’t be used as a folder name")
+    return target
+
+
+def _free(target: Path) -> Path:
+    n = 1
+    while True:
+        candidate = target if n == 1 else target.with_name(f"{target.stem} ({n}){target.suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def _move_new(source: Path, target: Path) -> Path:
+    """Move source to target, or "target (2)" and so on; never overwrites. On another drive: copy, check
+    the size, then remove the original. If anything fails the original stays where it was."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    candidate = _free(target)
+    try:
+        os.rename(source, candidate)
+        return candidate
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    from .uploads import _copy_new
+    saved = _copy_new(source, candidate)
+    if saved.stat().st_size != source.stat().st_size:
+        saved.unlink(missing_ok=True)
+        raise OSError(errno.EIO, "The copy came out a different size")
+    source.unlink()
+    return saved
+
+
+def _why(e: Exception) -> str:
+    return getattr(e, "strerror", None) or str(e) or type(e).__name__
+
+
+def file_one(cfg: Config, row_id: int, details: dict, *, locked: list[str], volume: int | None = None,
+             cover_url: str | None = None) -> int:
+    """File an inbox file: move it into the upload folder under its tidy name and add it to the library.
+    Returns the new book's id. On failure the original stays in the inbox, the row says why, and
+    ValueError is raised."""
+    r = _row(cfg, row_id)
+    source, fmt = Path(r["path"]), r["fmt"]
+    comic = fmt in COMICS
+    full = {"title": "", "authors": [], "series": "", "series_index": None, "description": "", "publisher": "",
+            "published": "", "language": "", "tags": [], **{k: v for k, v in details.items() if k in (*FIELDS, *CREDIT)}}
+    if not full["series"]:
+        full["series_index"] = None
+    upload_dir = Path(libsettings.get_library(cfg)["upload_dir"] or "")
+    if not str(upload_dir) or not upload_dir.is_dir():
+        reason = f"Loft can’t find the folder uploads go into ({upload_dir}). Check Library settings."
+        _set(cfg, row_id, state="failed", reason=reason)
+        raise ValueError(reason)
+    image = None
+    if cover_url:
+        try:
+            image = openlibrary.fetch_cover(cfg, cover_url)
+        except (LookupFailed, ValueError):
+            image = None
+    with _scan_lock:   # a scan mustn't meet the file before its book exists
+        try:
+            target = destination(upload_dir, full, comic, fmt, volume)
+            saved = _move_new(source, target)
+        except (OSError, ValueError) as e:
+            reason = f"Couldn’t move it into {upload_dir}: {_why(e)}"
+            _set(cfg, row_id, state="failed", reason=reason)
+            raise ValueError(reason) from None
+        try:
+            st = saved.stat()
+            with session(cfg.db_path) as con:
+                book_id = _write_book(con, None, title=full["title"] or saved.stem, authors=full["authors"],
+                                      author_sort="", series=full["series"], series_index=full["series_index"],
+                                      description=full["description"], publisher=full["publisher"],
+                                      published=full["published"], language=full["language"], tags=full["tags"],
+                                      calibre_id=None, added_at=time.time(), locked=list(locked))
+                if full.get("details_source"):
+                    con.execute("UPDATE books SET details_source = ?, details_link = ? WHERE id = ?",
+                                (full["details_source"], full.get("details_link") or "", book_id))
+                _set_cover(cfg, con, book_id, image or extract_cover(saved, fmt))
+                _upsert_file(con, book_id, saved, _Found(fmt, st.st_size, st.st_mtime), upload_dir)
+                con.execute("INSERT OR IGNORE INTO autofill(book_id, state) VALUES (?, 'waiting')", (book_id,))
+                con.execute("UPDATE inbox SET state = 'filed', reason = '', same_book = ? WHERE id = ?", (book_id, row_id))
+        except Exception as e:
+            try:
+                os.rename(saved, source) if not source.exists() else None   # put it back
+            except OSError:
+                log.exception("Couldn't put %s back in the inbox", saved)
+            reason = f"Couldn’t add it to the library: {_why(e)}"
+            _set(cfg, row_id, state="failed", reason=reason)
+            raise ValueError(reason) from None
+    return book_id
+
+
+def digest(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def find_copy(cfg: Config, path: Path, size: int) -> int | None:
+    """The book that already has a file with these very bytes (same size first, then the same hash)."""
+    with session(cfg.db_path) as con:
+        same_size = con.execute("SELECT book_id, path FROM book_files WHERE size = ?", (size,)).fetchall()
+    if not same_size:
+        return None
+    mine = digest(path)
+    for r in same_size:
+        other = Path(r["path"])
+        try:
+            if other != path and other.is_file() and digest(other) == mine:
+                return r["book_id"]
+        except OSError:
+            continue
+    return None
+
+
+def same_book(cfg: Config, details: dict, comic: bool, hints: Hints) -> int | None:
+    """A book already in the library that this file is another copy or kind of: the same comic series
+    and number, or the same title and an author in common."""
+    with session(cfg.db_path) as con:
+        if comic and details.get("series") and details.get("series_index") is not None:
+            r = con.execute("SELECT id FROM books WHERE source = '' AND lower(series) = lower(?) AND series_index = ? "
+                            "ORDER BY id LIMIT 1", (details["series"], float(details["series_index"]))).fetchone()
+            return r["id"] if r else None
+        title, authors = (details.get("title") or "").strip(), details.get("authors") or []
+        if not title or not authors:
+            return None
+        rows = con.execute("SELECT id, authors FROM books WHERE source = '' AND lower(title) = lower(?) ORDER BY id",
+                           (title,)).fetchall()
+    for r in rows:
+        theirs = json.loads(r["authors"] or "[]")
+        if any(autofill.same_person(a, b) for a in authors for b in theirs):
+            return r["id"]
+    return None
+
+
+def attach(cfg: Config, row_id: int) -> int:
+    """Add an inbox file to the book it's another kind of: moved next to that book's file, named like
+    it, and listed as another file of the same book."""
+    r = _row(cfg, row_id)
+    book_id, source, fmt = r["same_book"], Path(r["path"]), r["fmt"]
+    with session(cfg.db_path) as con:
+        first = con.execute("SELECT path, root FROM book_files WHERE book_id = ? ORDER BY id LIMIT 1", (book_id,)).fetchone()
+    if book_id is None or first is None or not fmt:
+        raise ValueError("That book isn’t in the library any more")
+    existing = Path(first["path"])
+    with _scan_lock:
+        try:
+            saved = _move_new(source, existing.with_name(f"{existing.stem}.{fmt}"))
+        except OSError as e:
+            reason = f"Couldn’t move it next to the book: {_why(e)}"
+            _set(cfg, row_id, state="failed", reason=reason)
+            raise ValueError(reason) from None
+        st = saved.stat()
+        with session(cfg.db_path) as con:
+            _upsert_file(con, book_id, saved, _Found(fmt, st.st_size, st.st_mtime), Path(first["root"]))
+            con.execute("UPDATE inbox SET state = 'filed', reason = '' WHERE id = ?", (row_id,))
+    return book_id
+
+
+def to_copies(cfg: Config, row_id: int) -> Path:
+    """Set a copy aside in the inbox's Copies folder (never deleted)."""
+    r = _row(cfg, row_id)
+    folder = libsettings.inbox_dir(cfg)
+    if folder is None:
+        raise ValueError("There’s no inbox set in Library settings")
+    source = Path(r["path"])
+    try:
+        moved = _move_new(source, folder / COPIES / source.name)
+    except OSError as e:
+        raise ValueError(f"Couldn’t move it to Copies: {_why(e)}") from None
+    with session(cfg.db_path) as con:
+        st = moved.stat()
+        con.execute("UPDATE inbox SET path = ?, size = ?, mtime = ?, state = 'copy' WHERE id = ?",
+                    (str(moved), st.st_size, st.st_mtime, row_id))
+    return moved
