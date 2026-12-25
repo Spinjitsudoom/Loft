@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, StrictInt
 
-from . import auth, browse, librivox, statuses, check, discussion, editing, flowbooks, joining, libsettings, library, lookups, notifications, openlibrary, book_requests, submissions, pages, reading, settings, shelves, txt, uploads
+from . import auth, browse, folders, librivox, statuses, check, discussion, editing, flowbooks, joining, libsettings, library, lookups, notifications, openlibrary, book_requests, submissions, pages, reading, settings, shelves, txt, uploads
 from .auth import User, admin_user, current_user
 from .config import Config
 from .covers import cover_path
@@ -435,6 +435,13 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             return call(cfg, *args, **kwargs)
         except LookupError as e:
             raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/folders")
+    def folder_list(path: str = "", _: User = Depends(admin_user)):
+        try:
+            return folders.listing(cfg, path)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
