@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2rc12 (2026-12-25, test build)
+
+- Comics are matched by their cover: autofill, the inbox and Look up details compare a comic's cover
+  with the covers of the Comic Vine and Metron issues a search found (a 64-bit fingerprint, kept per
+  picture). One matching cover settles it; a clearly different cover stops a name-only match.
+- Read text on comic covers: an optional add-on (about 150 MB, downloaded from the covertext-1
+  release and checked against its checksum) that reads a cover's title, number and date in a
+  separate low-priority process, to search for comics with nothing else to go on.
+- Look up details says when Comic Vine or Metron didn't answer.
+- The standalone server builds include Python's whole standard library, for the add-on.
+
 ## 0.2.2rc11 (2026-12-25, test build)
 
 - Upload to the inbox: an admin sends files or whole folders into the inbox from the Inbox page.

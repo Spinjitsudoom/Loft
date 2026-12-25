@@ -196,7 +196,15 @@ goes away when **Online lookups** are off.
 - **Look up details** asks Hardcover, Google Books, ISBNdb and Open Library, and AniList for manga.
   For comics it asks **Comic Vine** and **Metron** first, by the issue's title, or by series and
   number. Each needs a free key or account, added in Library settings. Details from them are credited
-  on the book's page.
+  on the book's page. Matches whose cover is the comic's own come first, marked **Cover matches**,
+  and the list says when Comic Vine or Metron didn't answer.
+- **Comics are matched by their cover.** Autofill and the inbox compare a comic's cover with the
+  covers of the issues a search found: one matching cover settles it, and a clearly different cover
+  stops a match its name alone would have made.
+- **Read text on comic covers** (Library settings, off by default) downloads an add-on of about
+  150 MB that reads the title, number and date off a comic's cover, for comics with nothing else to
+  search by, such as files named by a string of letters whose pages are just `001.jpg`. What a cover
+  says is only a search: the cover itself still has to match.
 - **Autofill** looks new books up by themselves and fills in what's missing, only from a match it's
   sure of.
 - **Edit** on any book's page: details, cover, and for page books their layout.

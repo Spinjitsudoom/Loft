@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.2.2rc12",
+    "date": "2026-12-25",
+    "new": [
+      {
+        "title": "Comics are matched by their cover",
+        "text": "Autofill and the inbox compare a comic’s cover with the covers on Comic Vine and Metron. One matching cover settles which issue it is, and a clearly different cover stops a wrong match. In Look up details, matching covers come first."
+      },
+      {
+        "title": "Read text on comic covers",
+        "text": "An add-on you can switch on in Library settings. It reads the title, number and date off a comic’s cover when the comic has nothing else to search by, such as files named by a string of letters."
+      }
+    ],
+    "fixed": [
+      "Look up details says when Comic Vine or Metron didn’t answer, instead of leaving them out silently."
+    ]
+  },
+  {
     "version": "0.2.2rc11",
     "date": "2026-12-25",
     "new": [
