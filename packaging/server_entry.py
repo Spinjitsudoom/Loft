@@ -32,8 +32,23 @@ def hand_to_tray() -> None:
         sys.exit(0)
 
 
-if __name__ == "__main__":
-    multiprocessing.freeze_support()
+WORKER_FLAG = "--cover-text-worker"
+
+
+def worker_args(argv: list[str]) -> list[str] | None:
+    """What follows --cover-text-worker (the add-on's folder), or None when this run is the server."""
+    if WORKER_FLAG not in argv:
+        return None
+    rest = argv[argv.index(WORKER_FLAG) + 1:]
+    return rest[:1] or [""]
+
+
+def start(argv: list[str]) -> None:
+    """The cover-text reader (loft.covertext starts this program again with the flag), or the server."""
+    args = worker_args(argv)
+    if args is not None:
+        from loft import covertext_worker
+        sys.exit(covertext_worker.main(args))
     if sys.platform == "win32":
         hand_to_tray()
     # Run by the Windows tray, what Loft says goes to server.log, which Python would otherwise
@@ -44,3 +59,8 @@ if __name__ == "__main__":
         except (AttributeError, ValueError):
             pass
     main()
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    start(sys.argv)

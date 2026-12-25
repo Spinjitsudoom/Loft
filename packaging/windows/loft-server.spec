@@ -12,6 +12,11 @@ ICON = os.environ.get("LOFT_ICON") or os.path.join(ROOT, "desktop", "app", "icon
 datas = collect_data_files("loft") + copy_metadata("loft")   # the web app; the version /api/ping reports
 binaries = []
 hidden = collect_submodules("loft") + collect_submodules("uvicorn")
+# The whole standard library: the cover-text add-on's libraries may need parts Loft doesn't.
+import sys  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "packaging"))
+import stdlib  # noqa: E402
+hidden += stdlib.modules()
 for package in ("pypdfium2", "pypdfium2_raw"):
     d, b, h = collect_all(package)
     datas, binaries, hidden = datas + d, binaries + b, hidden + h

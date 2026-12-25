@@ -1,0 +1,30 @@
+# Builds the cover-text add-on packs (RapidOCR + ONNX Runtime for Python 3.14), one per system, as
+# artifacts. Publishing them is done by hand, once their checksums are in loft/covertext.py:
+#   gh release create covertext-<n> --latest=false --title "Cover-text add-on <n>" <the zips> SHA256SUMS
+name: Cover-text pack
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --no-dev
+      - run: uv run --no-dev python packaging/build_covertext_pack.py --out dist/covertext
+      - name: Read a cover with it
+        run: uv run --no-dev python packaging/covertext_smoke.py source dist/covertext
+      - uses: actions/upload-artifact@v4
+        with:
+          name: covertext-pack-${{ matrix.os }}
+          path: dist/covertext/
+          if-no-files-found: error

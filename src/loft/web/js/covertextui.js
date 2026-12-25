@@ -8,7 +8,7 @@ export function coverTextHTML(lib) {
   return `<div class="covertext" data-covertext>
     <label class="switch"><input type="checkbox" data-covertext-switch ${lib.cover_text ? "checked" : ""} ${lib.online_lookups ? "" : "disabled"}>
       <span>Read text on comic covers</span></label>
-    <p class="field-hint indent">Reads the title, number and date off a comic’s cover when it has nothing else to search by. Downloads an add-on of about 100 MB the first time.</p>
+    <p class="field-hint indent">Reads the title, number and date off a comic’s cover when it has nothing else to search by. Downloads an add-on of about 150 MB the first time.</p>
     <p class="field-hint indent covertext-state" data-covertext-state aria-live="polite"></p>
   </div>`;
 }

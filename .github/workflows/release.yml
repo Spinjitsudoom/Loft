@@ -74,6 +74,15 @@ jobs:
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
       - run: uv run --no-dev --with pyinstaller ${{ runner.os == 'Windows' && '--with pystray' || '' }} python packaging/build_server.py
+      - name: The cover-text add-on, read by the built server
+        run: |
+          uv run --no-dev python packaging/build_covertext_pack.py --out dist/covertext
+          uv run --no-dev python packaging/covertext_smoke.py dist/loft-server/loft-server${{ runner.os == 'Windows' && '.exe' || '' }} dist/covertext
+      - uses: actions/upload-artifact@v4
+        with:
+          name: covertext-${{ matrix.os }}
+          path: dist/covertext/
+          if-no-files-found: error
       - if: runner.os == 'Windows'
         name: Try the Windows setup (install, run from the tray, uninstall)
         shell: pwsh

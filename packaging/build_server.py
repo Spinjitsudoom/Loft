@@ -21,6 +21,9 @@ from pathlib import Path
 
 import PyInstaller.__main__
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stdlib  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 FILE_VERSION = re.match(r"\d+\.\d+\.\d+", VERSION)[0]   # numbers only, for Windows (a test build 0.2.2rc1 is 0.2.2)
@@ -52,6 +55,8 @@ def main() -> None:
             "--collect-all", "pypdfium2", "--collect-all", "pypdfium2_raw",
             "--copy-metadata", "loft",           # /api/ping reports the version from it
             "--icon", str(ROOT / "desktop" / "app" / "icon.png"),
+            # The whole standard library: the cover-text add-on's libraries may need parts Loft doesn't.
+            *[arg for name in stdlib.modules() for arg in ("--hidden-import", name)],
         ])
     folder = dist / "loft-server"
     for doc in ("LICENSE", "config.example.toml"):

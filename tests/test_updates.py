@@ -666,3 +666,8 @@ def test_an_open_book_page_isnt_use():
     assert updates.quiet_for(now=5000.0) == 4000.0
     updates.used("POST", "/api/books/12/discussion", now=6000.0)  # writing a comment is use
     assert updates.quiet_for(now=6000.0) == 0.0
+
+
+def test_update_check_ignores_the_cover_text_pack_release(cfg, release):
+    release["meta"]["tag_name"] = "covertext-1"
+    assert not updates.check(cfg)["newer"]
