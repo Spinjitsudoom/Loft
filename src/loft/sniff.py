@@ -42,12 +42,27 @@ def _zip_kind(path: Path) -> str | None:
     return "cbz" if _mostly_images(names) else None
 
 
-def _listed(path: Path, opener) -> list[str] | None:
+def _listed(path: Path, opener, tool_missing: tuple = ()) -> list[str] | str | None:
+    """The archive's member names; None when the tool to read it is missing; "damaged" when it can't
+    be read (cut off, or not really that kind)."""
     try:
         with opener(path) as a:
             return a.getnames() if hasattr(a, "getnames") else a.namelist()
-    except Exception:
+    except tool_missing:
         return None
+    except Exception:
+        return "damaged"
+
+
+def _rar_whole(path: Path, rarfile) -> bool:
+    """Whether every member's packed data fits inside the file (a cut-off download lists its first
+    pages but ends early)."""
+    try:
+        size = path.stat().st_size
+        with rarfile.RarFile(path) as a:
+            return all((i.header_offset or 0) + (i.compress_size or 0) <= size for i in a.infolist())
+    except Exception:
+        return False
 
 
 def sniff(path: Path, allow_txt: bool = False) -> tuple[str | None, str]:
@@ -69,13 +84,17 @@ def sniff(path: Path, allow_txt: bool = False) -> tuple[str | None, str]:
         return (fmt, "book") if fmt else (None, "notbook")
     if head.startswith(b"Rar!"):
         import rarfile
-        names = _listed(path, rarfile.RarFile)
+        names = _listed(path, rarfile.RarFile, (rarfile.RarCannotExec,))
+        if names == "damaged" or names == [] or (names and not _rar_whole(path, rarfile)):
+            return None, "damaged"
         if names is None:
             return ("cbr", "book") if ext in ("cbr", "rar") else (None, "notbook")
         return ("cbr", "book") if _mostly_images(names) else (None, "notbook")
     if head.startswith(b"7z\xbc\xaf\x27\x1c"):
         import py7zr
         names = _listed(path, lambda p: py7zr.SevenZipFile(p, "r"))
+        if names == "damaged":
+            return None, "damaged"
         if names is None:
             return ("cb7", "book") if ext in ("cb7", "7z") else (None, "notbook")
         return ("cb7", "book") if _mostly_images(names) else (None, "notbook")

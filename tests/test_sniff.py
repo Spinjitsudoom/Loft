@@ -64,3 +64,30 @@ def test_a_damaged_archive_is_said_to_be_damaged(tmp_path, make_cbz):
     cut = tmp_path / "cut.cbz"
     cut.write_bytes(whole[: len(whole) // 2])   # the end of the zip, where its list of files is, is gone
     assert sniff(cut) == (None, "damaged")
+
+
+def test_a_cut_off_rar_is_damaged(tmp_path):
+    p = tmp_path / "Valor 003.cbr"
+    p.write_bytes(b"Rar!\x1a\x07\x00" + b"\x00" * 50)
+    assert sniff(p) == (None, "damaged")
+
+
+def test_a_rar_cut_off_part_way_is_damaged(tmp_path, monkeypatch):
+    import rarfile
+
+    class Info:
+        def __init__(self, name, at, size):
+            self.filename, self.header_offset, self.compress_size = name, at, size
+
+    class Fake:
+        def __init__(self, p): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def namelist(self): return ["001.jpg", "002.jpg"]
+        def infolist(self): return [Info("001.jpg", 20, 100), Info("002.jpg", 140, 5000)]
+    monkeypatch.setattr(rarfile, "RarFile", Fake)
+    p = tmp_path / "Valor 003.cbr"
+    p.write_bytes(b"Rar!\x1a\x07\x00" + b"\x00" * 1000)      # 1,007 bytes: the second page doesn't fit
+    assert sniff(p) == (None, "damaged")
+    p.write_bytes(b"Rar!\x1a\x07\x00" + b"\x00" * 6000)
+    assert sniff(p) == ("cbr", "book")

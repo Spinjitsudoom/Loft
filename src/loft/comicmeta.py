@@ -155,6 +155,9 @@ def _year(text: str) -> int | None:
     return y if 1900 <= y <= datetime.date.today().year + 1 else None
 
 
+OF_COUNT = re.compile(r"\b(\d{1,4})\s+of\s+\d{1,4}\b", re.I)
+
+
 def parse_name(text: str) -> tuple[FileMeta, Hints] | None:
     """A comic's series, number, year, month, publisher and volume from a loose name ("Valor 003
     (EC - Aug 1955) (no ibc)", "Valiant 053 [1963-10-05]", "Uncanny X-Men 142 (2)"). None when no
@@ -162,6 +165,7 @@ def parse_name(text: str) -> tuple[FileMeta, Hints] | None:
     s = " ".join((text or "").replace("_", " ").split())
     if not s or HASHLIKE.match(s):
         return None
+    s = OF_COUNT.sub(r"\1", s)   # "Secret Wars 01 of 09": issue 1 of a run of 9
     year = month = None
     publisher = ""
     for group in BRACKETS.findall(s):
@@ -210,7 +214,8 @@ def parse_name(text: str) -> tuple[FileMeta, Hints] | None:
 
 def name_sure(h: Hints) -> bool:
     """A name that says the series, the number and the year is enough to file a comic by."""
-    return bool(h.series and h.number and h.year)
+    # A four-digit number may be part of the series ("Spider-Man 2099"): a database or the owner decides.
+    return bool(h.series and h.number and h.year) and float(h.number) < 1000
 
 
 def inner_name(path: Path) -> str:

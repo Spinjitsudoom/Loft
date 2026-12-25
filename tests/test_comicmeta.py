@@ -130,6 +130,9 @@ from loft.comicmeta import Hints, inner_name, name_sure, parse_name  # noqa: E40
 
 LOOSE = [
     ("Valor 003 (EC - Aug 1955) (no ibc) (Ontology)", Hints("Valor", "3", 1955, 8, "EC")),
+    ("Secret Wars 01 of 09 (2015)", Hints("Secret Wars", "1", 2015)),
+    ("Infinity Gauntlet 1 of 6 (1991)", Hints("Infinity Gauntlet", "1", 1991)),
+    ("Infinity Gauntlet 001 (of 006) (1991)", Hints("Infinity Gauntlet", "1", 1991)),
     ("Valiant 053 [1963-10-05] [TUBCBG]", Hints("Valiant", "53", 1963, 10)),
     ("Uncanny X-Men 142 (2)", Hints("Uncanny X-Men", "142")),
     ("World of Warcraft #08", Hints("World of Warcraft", "8")),
@@ -183,3 +186,4 @@ def test_name_sure():
     assert name_sure(Hints("Valor", "3", 1955))
     assert not name_sure(Hints("UXM", "250"))
     assert not name_sure(Hints("Valiant Annual", "", 1972))
+    assert not name_sure(Hints("Spider-Man", "2099", 1992))   # "Spider-Man 2099" is a series, not issue 2099

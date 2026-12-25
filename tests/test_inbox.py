@@ -543,3 +543,173 @@ def test_listing_says_which_files_have_a_cover(cfg, box, client):
     inbox.remember(cfg, other, "azw3", state="need")
     items = {i["name"]: i["has_cover"] for i in client.get("/api/inbox?state=need").json()["items"]}
     assert items == {"pic.cbz": True, f"{HASH}.azw3": False}
+
+
+# ---------- after the final review ----------
+
+def upload_files(cfg):
+    return [p for p in cfg.books_dirs[0].rglob("*") if p.is_file()]
+
+
+def test_a_copy_across_drives_never_leaves_a_stray(cfg, box, make_epub, monkeypatch):
+    import errno
+    import os
+    p = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    rid = inbox.remember(cfg, p, "epub")
+
+    def rename(a, b):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    real_unlink = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self == p:
+            raise PermissionError(13, "The file is in use by another process")
+        return real_unlink(self, *a, **k)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    with pytest.raises(ValueError, match="in use"):
+        inbox.file_one(cfg, rid, details(), locked=[])
+    assert p.is_file() and upload_files(cfg) == []
+    assert row(cfg, rid)["state"] == "failed"
+
+
+def test_a_file_dated_1980_is_still_being_copied(cfg, box, make_epub, online):
+    import os
+    p = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    os.utime(p, (315532800 - 10, 315532800 - 10))      # robocopy's stamp while it copies
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert states(cfg) == {"a.epub": "waiting"}
+
+
+def test_a_lookup_failure_is_tried_again(cfg, box, make_epub, online, monkeypatch):
+    from loft.openlibrary import LookupFailed
+    asked, answers = online
+    make_epub(box / "Spirit Eyes - Lynn Hones" / f"{HASH}.epub", title=HASH, author="")
+
+    def down(c, **q):
+        raise LookupFailed("Open Library didn’t answer")
+    monkeypatch.setattr(lookups, "search", down)
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert states(cfg) == {f"{HASH}.epub": "lookup"}
+    assert not inbox.comics_waiting(cfg)               # a book waiting doesn't hold up comics
+    monkeypatch.setattr(lookups, "search", lambda c, **q: [book("Spirit Eyes", ["Lynn Hones"])])
+    inbox.run(cfg, now=T + 200)
+    assert states(cfg) == {f"{HASH}.epub": "filed"}
+
+
+def test_failed_files_are_tried_again_later(cfg, box, make_epub, online, monkeypatch):
+    import errno
+    import os
+    make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    real = os.rename
+    calls = {"n": 0}
+
+    def rename(a, b):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError(errno.EACCES, "Permission denied")
+        return real(a, b)
+    monkeypatch.setattr(os, "rename", rename)
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert states(cfg) == {"a.epub": "failed"}
+    inbox.run(cfg, now=T + 200)
+    assert states(cfg) == {"a.epub": "failed"}         # not straight away
+    inbox.run(cfg, now=T + 61 + 3700)
+    assert states(cfg) == {"a.epub": "filed"}
+
+
+def test_a_full_disk_stops_the_pass(cfg, box, make_epub, online, monkeypatch):
+    import errno
+    import os
+    make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    make_epub(box / "b.epub", title="Other Eyes", author="Lynn Hones")
+
+    def rename(a, b):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    inbox.run(cfg, now=T)
+    monkeypatch.setattr(os, "rename", rename)
+    inbox.run(cfg, now=T + 61)
+    assert sorted(states(cfg).values()) == ["failed", "waiting"]
+
+
+def test_a_missing_upload_folder_touches_nothing(cfg, box, make_epub, online):
+    import shutil
+    make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    inbox.run(cfg, now=T)
+    shutil.rmtree(cfg.books_dirs[0])
+    inbox.run(cfg, now=T + 61)
+    assert states(cfg) == {"a.epub": "waiting"}
+
+
+def test_a_refused_key_needs_you(cfg, box, online, comic_db, monkeypatch):
+    def refused(c, **q):
+        raise comicvine.KeyRefused("Comic Vine refused the API key")
+    monkeypatch.setattr(lookups, "search", refused)
+    comic(box / "Valor 003 (EC).cbz", ["001.png"])
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    r = list(inbox.listing(cfg, "need")["items"])[0]
+    assert r["state"] == "need" and "refused" in r["reason"]
+    assert not inbox.comics_waiting(cfg)
+
+
+def test_a_file_back_after_filing_is_new(cfg, box, make_epub, online):
+    import shutil
+    p = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    filed = cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub"
+    shutil.copy2(filed, p)                              # an interrupted copy, run again
+    inbox.run(cfg, now=T + 200)
+    inbox.run(cfg, now=T + 300)
+    assert (box / "Copies" / "a.epub").is_file()
+
+
+def test_copies_across_passes(cfg, box, online):
+    a = comic(box / "a.cbz", ["001.png"])
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    (box / "b.cbz").write_bytes(a.read_bytes())
+    inbox.run(cfg, now=T + 200)
+    inbox.run(cfg, now=T + 300)
+    assert states(cfg) == {"a.cbz": "need", "b.cbz": "copy"}
+
+
+def test_hand_filing_refuses_a_copy(cfg, box, client, make_epub):
+    first = make_epub(box / "a.epub", title="Spirit Eyes", author="Lynn Hones")
+    inbox.file_one(cfg, inbox.remember(cfg, first, "epub"), details(), locked=[])
+    again = box / "again.epub"
+    again.write_bytes((cfg.books_dirs[0] / "Lynn Hones" / "Spirit Eyes" / "Spirit Eyes.epub").read_bytes())
+    rid = inbox.remember(cfg, again, "epub", state="need")
+    r = client.post(f"/api/inbox/{rid}/file", json={"details": {"title": "X", "authors": ["Y"]}, "locked": []})
+    assert r.status_code == 400 and "same file" in r.json()["detail"]
+    assert again.is_file()
+
+
+def test_resting_database_rows_are_not_reopened(cfg, box, online, comic_db, monkeypatch):
+    import time as _time
+    comic(box / "Valor 003 (EC).cbz", ["001.png"])
+    comicvine._limited_until = _time.time() + 3600
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert list(states(cfg).values()) == ["lookup"]
+    opened = []
+    real = inbox.identify
+    monkeypatch.setattr(inbox, "identify", lambda *a, **k: opened.append(1) or real(*a, **k))
+    inbox.run(cfg, now=T + 200)
+    assert opened == []
+
+
+def test_a_refused_key_among_answers_needs_you(cfg, box, comic_db, monkeypatch):
+    def search(c, **q):
+        q["failed"].append("Comic Vine")
+        q["errors"].append(("Comic Vine", comicvine.KeyRefused("Comic Vine refused the API key")))
+        return [book("Valor", ["Somebody"])]
+    monkeypatch.setattr(lookups, "search", search)
+    comic(box / "Valor 003 (EC).cbz", ["001.png"])
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert list(states(cfg).values()) == ["need"]

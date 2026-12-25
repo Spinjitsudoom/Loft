@@ -35,6 +35,10 @@ log = logging.getLogger(__name__)
 
 COMICS = {"cbz", "cbr", "cb7"}
 COPIES = "Copies"   # the inbox's own folder for copies, never walked
+
+
+class StopPass(ValueError):
+    """A failure every later file would meet too (a full disk): the pass stops and tries again later."""
 JUNK_TITLES = {"unknown", "untitled", "calibre", "none", "null", "book", "ebook", "title", "document"}
 
 
@@ -112,13 +116,20 @@ def _splits(name: str) -> list[tuple[str, list[str]]]:
     return out
 
 
-def _book(cfg: Config, path: Path, fmt: str, inbox: Path) -> Identity:
+def _refused(e: Exception) -> bool:
+    """A source said no to the key or account itself: asking again won't help; the owner must."""
+    return type(e).__name__ == "KeyRefused"
+
+
+def _book(cfg: Config, path: Path, fmt: str, inbox: Path, ask: bool = True) -> Identity:
     meta = read_file_meta(path, fmt)
     mine = _details(meta)
     if _good_title(meta.title, path) and meta.authors and not meta.title_from_name:
         return Identity("sure", False, mine)
     if not _online(cfg):
         return Identity("need", False, mine, reason="No title and author inside")
+    if not ask:
+        return Identity("lookup", False, mine, reason="Waiting for the book sources to answer")
     authors = [a for a in meta.authors if _usable_name(a)]
     known = names(path, inbox, comic=False)
     try:
@@ -134,7 +145,7 @@ def _book(cfg: Config, path: Path, fmt: str, inbox: Path) -> Identity:
                     if autofill.is_sure(title, author or authors, c):
                         return Identity("sure", False, _from_match(c), match=c)
     except LookupFailed as e:
-        return Identity("need", False, mine, reason=str(e))
+        return Identity("need" if _refused(e) else "lookup", False, mine, reason=str(e))
     reason = f"Not sure what “{known[0]}” is" if known else "No title and author inside"
     return Identity("need", False, mine, reason=reason)
 
@@ -171,23 +182,31 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
     if any(m.limited() for m in dbs):
         return Identity("lookup", True, guess, hints, reason)
     failed: list[str] = []
+    errors: list = []
     try:
-        cands = lookups.search(cfg, title=guess["title"], comic=True, hints=hints, failed=failed)
-    except LookupFailed:
+        cands = lookups.search(cfg, title=guess["title"], comic=True, hints=hints, failed=failed, errors=errors)
+    except LookupFailed as e:
+        if _refused(e):
+            return Identity("need", True, guess, hints, str(e))
         return Identity("lookup", True, guess, hints, reason)
     sure = [c for c in cands if c.get("source") in lookups.COMIC_SOURCES and autofill.comic_sure(guess["title"], hints, c)]
     if len({(c["series"].casefold(), c.get("series_index"), c.get("cover_year")) for c in sure}) == 1:
         return Identity("sure", True, _from_match(sure[0]), hints, match=sure[0])
-    if any(n in lookups.COMIC_SOURCES for n in failed) or any(m.limited() for m in dbs):
+    refused = {n: e for n, e in errors if n in lookups.COMIC_SOURCES and _refused(e)}
+    waiting = [n for n in failed if n in lookups.COMIC_SOURCES and n not in refused]
+    if waiting or any(m.limited() for m in dbs):
         return Identity("lookup", True, guess, hints, reason)
+    if refused:
+        return Identity("need", True, guess, hints, str(next(iter(refused.values()))))
     return Identity("need", True, guess, hints, reason)
 
 
-def identify(cfg: Config, path: Path, fmt: str, inbox: Path) -> Identity:
-    """What book the file is, and whether Loft is sure enough to file it."""
+def identify(cfg: Config, path: Path, fmt: str, inbox: Path, ask_books: bool = True) -> Identity:
+    """What book the file is, and whether Loft is sure enough to file it. ask_books=False: the book
+    sources didn't answer earlier in this pass, so a book that needs them waits instead of asking."""
     if fmt in COMICS:
         return _comic(cfg, path, inbox)
-    return _book(cfg, path, fmt, inbox)
+    return _book(cfg, path, fmt, inbox, ask_books)
 
 
 # ---------- filing, and copies ----------
@@ -276,7 +295,11 @@ def _move_new(source: Path, target: Path) -> Path:
     if saved.stat().st_size != source.stat().st_size:
         saved.unlink(missing_ok=True)
         raise OSError(errno.EIO, "The copy came out a different size")
-    source.unlink()
+    try:
+        source.unlink()
+    except OSError:
+        saved.unlink(missing_ok=True)   # the original stays where it was; no stray copy in the library
+        raise
     return saved
 
 
@@ -314,6 +337,8 @@ def file_one(cfg: Config, row_id: int, details: dict, *, locked: list[str], volu
         except (OSError, ValueError) as e:
             reason = f"Couldn’t move it into {upload_dir}: {_why(e)}"
             _set(cfg, row_id, state="failed", reason=reason)
+            if getattr(e, "errno", None) == errno.ENOSPC:
+                raise StopPass(reason) from None
             raise ValueError(reason) from None
         try:
             st = saved.stat()
@@ -431,7 +456,9 @@ def to_copies(cfg: Config, row_id: int) -> Path:
 # ---------- the pass ----------
 
 SETTLE = 60            # seconds a file's size and time must hold still before Loft touches it
-LEFT_ALONE = {"need", "same", "copy", "notbook", "cantopen", "failed"}   # until the owner acts, or the file changes
+RETRY = 3600           # a file whose filing failed is tried again after an hour
+STILL_COPYING = 347155200   # before 1981: robocopy and others stamp 1980 on a file they're still writing
+LEFT_ALONE = {"need", "same", "copy", "notbook", "cantopen"}   # until the owner acts, or the file changes
 NEEDS_YOU = ("need", "same", "failed")
 _pass_lock = threading.Lock()
 
@@ -460,6 +487,10 @@ def _counts(con) -> dict:
     return {r["state"]: r["n"] for r in con.execute("SELECT state, COUNT(*) AS n FROM inbox GROUP BY state")}
 
 
+def _resting(cfg: Config) -> bool:
+    return any(m.limited() for m in autofill.comic_sources_set(cfg))
+
+
 def _settle(cfg: Config, path: Path, now: float) -> int | None:
     """The row for a file that has held still long enough to work on, else None (and the look is noted)."""
     try:
@@ -472,20 +503,51 @@ def _settle(cfg: Config, path: Path, now: float) -> int | None:
             con.execute("INSERT INTO inbox(path, size, mtime, seen_at, state) VALUES (?, ?, ?, ?, 'waiting')",
                         (str(path), st.st_size, st.st_mtime, now))
             return None
-        if (r["size"], r["mtime"]) != (st.st_size, st.st_mtime):
-            # a new file, or one still being copied in: look again later, from the start
+        changed = (r["size"], r["mtime"]) != (st.st_size, st.st_mtime) or st.st_mtime < STILL_COPYING
+        if changed or r["state"] == "filed":
+            # a new file (or one back again after filing), or one still being copied in: from the start
             con.execute("UPDATE inbox SET size = ?, mtime = ?, seen_at = ?, state = 'waiting', reason = '', "
                         "guess = '{}', hints = '{}', same_book = NULL, digest = NULL WHERE id = ?",
                         (st.st_size, st.st_mtime, now, r["id"]))
             return None
-        if r["state"] in LEFT_ALONE or r["state"] == "filed":
+        state = r["state"]
+        if state in LEFT_ALONE:
             return None
-        if r["state"] == "waiting" and now - r["seen_at"] < SETTLE:
+        if state == "waiting" and now - r["seen_at"] < SETTLE:
             return None
+        if state == "failed" and now - r["seen_at"] < RETRY:
+            return None
+        if state == "lookup" and (r["fmt"] or "") in COMICS and _resting(cfg):
+            return None   # the comic databases are resting: don't reopen it until they answer again
         return r["id"]
 
 
-def _work_on(cfg: Config, folder: Path, row_id: int, path: Path, seen: dict[int, list[Path]]) -> str:
+def _digest_of(cfg: Config, row_id: int, path: Path, known: str | None) -> str:
+    if known:
+        return known
+    d = digest(path)
+    _set(cfg, row_id, digest=d)
+    return d
+
+
+def _twin(cfg: Config, row_id: int, path: Path, size: int) -> str | None:
+    """The name of a file already in the inbox (met in this pass or an earlier one) with these very bytes."""
+    with session(cfg.db_path) as con:
+        rows = con.execute("SELECT id, path, digest FROM inbox WHERE size = ? AND id != ? "
+                           "AND state NOT IN ('filed', 'copy', 'waiting')", (size, row_id)).fetchall()
+        mine = con.execute("SELECT digest FROM inbox WHERE id = ?", (row_id,)).fetchone()["digest"]
+    for r in rows:
+        other = Path(r["path"])
+        try:
+            if other.is_file() and _digest_of(cfg, r["id"], other, r["digest"]) == (
+                    mine := _digest_of(cfg, row_id, path, mine)):
+                return other.name
+        except OSError:
+            continue
+    return None
+
+
+def _work_on(cfg: Config, folder: Path, row_id: int, path: Path, down: set) -> str:
     """Decide one settled file: file it, set it aside, or list it. Returns its new state."""
     fmt, kind = sniff(path, allow_txt=libsettings.allow_txt(cfg))
     if kind != "book":
@@ -496,19 +558,17 @@ def _work_on(cfg: Config, folder: Path, row_id: int, path: Path, seen: dict[int,
         return state
     _set(cfg, row_id, fmt=fmt)
     size = path.stat().st_size
-    # the same bytes as a file already in the library, or as one met earlier in this pass
+    # the same bytes as a file already in the library, or as one already in the inbox
     copy_of = find_copy(cfg, path, size)
-    twin = None
-    if copy_of is None and seen.get(size):
-        mine = digest(path)
-        twin = next((p for p in seen[size] if p.exists() and digest(p) == mine), None)
+    twin = None if copy_of is not None else _twin(cfg, row_id, path, size)
     if copy_of is not None or twin is not None:
         _set(cfg, row_id, same_book=copy_of,
-             reason=f"The same file as {twin.name}" if twin is not None else "Already in the library")
+             reason=f"The same file as {twin}" if twin is not None else "Already in the library")
         to_copies(cfg, row_id)
         return "copy"
-    seen.setdefault(size, []).append(path)
-    found = identify(cfg, path, fmt, folder)
+    found = identify(cfg, path, fmt, folder, ask_books="books" not in down)
+    if found.state == "lookup" and not found.comic:
+        down.add("books")   # the book sources aren't answering: the rest of this pass doesn't ask
     guess = json.dumps(found.details)
     hints = json.dumps(asdict(found.hints))
     if found.state == "sure":
@@ -520,11 +580,25 @@ def _work_on(cfg: Config, folder: Path, row_id: int, path: Path, seen: dict[int,
         try:
             file_one(cfg, row_id, found.details, locked=[], volume=found.hints.volume,
                      cover_url=(found.match or {}).get("cover_url"))
+        except StopPass:
+            raise
         except ValueError:
             return "failed"
         return "filed"
     _set(cfg, row_id, state=found.state, guess=guess, hints=hints, reason=found.reason)
     return found.state
+
+
+def refuse_copy(cfg: Config, row_id: int) -> None:
+    """Hand filing never adds a second copy of the very same file."""
+    r = _row(cfg, row_id)
+    path = Path(r["path"])
+    book_id = find_copy(cfg, path, path.stat().st_size)
+    if book_id is not None:
+        with session(cfg.db_path) as con:
+            t = con.execute("SELECT title FROM books WHERE id = ?", (book_id,)).fetchone()
+        raise ValueError(f"It’s the same file as “{t['title'] if t else 'a book'}”, already in the library. "
+                         "Move it to Copies instead.")
 
 
 def run(cfg: Config, now: float | None = None) -> dict:
@@ -536,17 +610,27 @@ def run(cfg: Config, now: float | None = None) -> dict:
     with _pass_lock:
         with session(cfg.db_path) as con:
             before = sum(_counts(con).get(s, 0) for s in NEEDS_YOU)
-        filed, seen = 0, {}
+        filed, down = 0, set()
+        upload = libsettings.get_library(cfg)["upload_dir"]
+        if not upload or not Path(upload).is_dir():
+            log.warning("Inbox: the folder uploads go into (%s) isn't there; nothing filed this time", upload)
+            with session(cfg.db_path) as con:
+                return _counts(con)
         for path in _walk(folder):
             row_id = _settle(cfg, path, now)
             if row_id is None:
                 continue
             try:
-                state = _work_on(cfg, folder, row_id, path, seen)
+                state = _work_on(cfg, folder, row_id, path, down)
+            except StopPass:            # a full disk: every later file would fail too
+                _set(cfg, row_id, seen_at=now)
+                break
             except Exception as e:      # one bad file never stops the pass
                 log.exception("Inbox: couldn't work out %s", path)
-                _set(cfg, row_id, state="failed", reason=_why(e))
+                _set(cfg, row_id, state="failed", reason=_why(e), seen_at=now)
                 continue
+            if state == "failed":
+                _set(cfg, row_id, seen_at=now)   # tried again after RETRY
             filed += state == "filed"
         with session(cfg.db_path) as con:
             for r in con.execute("SELECT id, path FROM inbox WHERE state != 'filed'").fetchall():
@@ -566,7 +650,8 @@ def run(cfg: Config, now: float | None = None) -> dict:
 def comics_waiting(cfg: Config) -> bool:
     """Whether comics in the inbox are waiting for a comic database (the inbox has first call on them)."""
     with session(cfg.db_path) as con:
-        return con.execute("SELECT 1 FROM inbox WHERE state = 'lookup' LIMIT 1").fetchone() is not None
+        return con.execute("SELECT 1 FROM inbox WHERE state = 'lookup' AND fmt IN ('cbz', 'cbr', 'cb7') LIMIT 1"
+                           ).fetchone() is not None
 
 
 def summary(cfg: Config) -> dict:
