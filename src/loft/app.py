@@ -439,9 +439,9 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             raise HTTPException(400, str(e))
 
     @app.get("/api/folders")
-    def folder_list(path: str = "", _: User = Depends(admin_user)):
+    async def folder_list(path: str = "", _: User = Depends(admin_user)):
         try:
-            return folders.listing(cfg, path)
+            return await folders.listing_soon(cfg, path)
         except ValueError as e:
             raise HTTPException(400, str(e))
 

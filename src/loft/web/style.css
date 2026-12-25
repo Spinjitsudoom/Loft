@@ -1506,12 +1506,15 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 /* ---------- the folder picker ---------- */
 .folderpick {
   width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
-  padding: 22px 22px 18px; border: 1px solid var(--line); border-radius: 18px;
+  padding: 0; border: 1px solid var(--line); border-radius: 18px;
   background: var(--raised); color: var(--ink);
   box-shadow: 0 24px 60px rgb(0 0 0 / .55);
 }
 .folderpick::backdrop { background: rgb(10 8 6 / .7); }
-.folderpick form { display: flex; flex-direction: column; gap: 12px; height: min(560px, calc(100dvh - 72px)); }
+.folderpick form {
+  display: flex; flex-direction: column; gap: 12px; box-sizing: border-box;
+  height: min(600px, calc(100dvh - 34px)); padding: 22px 22px 18px;
+}
 .folderpick h2 { font: 600 22px/1.2 var(--serif); }
 .fp-places { display: flex; flex-wrap: wrap; gap: 6px; }
 .fp-places .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

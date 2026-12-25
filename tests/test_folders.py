@@ -42,9 +42,9 @@ def test_folders_unreadable(cfg, tmp_path, monkeypatch):
     shut = tmp_path / "shut"
     shut.mkdir()
 
-    def refuse(self):
+    def refuse(*a, **k):
         raise PermissionError("no")
-    monkeypatch.setattr(Path, "iterdir", refuse)
+    monkeypatch.setattr(folders.os, "scandir", refuse)
     try:
         folders.listing(cfg, str(shut))
     except ValueError as e:
@@ -78,3 +78,58 @@ def test_folders_admins_only(client, app_lib):
     sam.post("/api/login", json={"username": "sam", "password": "samsamsam"})
     assert sam.get("/api/folders").status_code == 403
     assert client.get("/api/folders").status_code == 200
+
+
+def test_folders_name_not_utf8_is_skipped(client, tmp_path):
+    import os
+    here = tmp_path / "odd"
+    here.mkdir()
+    os.mkdir(os.fsencode(str(here)) + b"/caf\xe9")
+    (here / "plain").mkdir()
+    r = client.get("/api/folders", params={"path": str(here)})
+    assert r.status_code == 200, r.text
+    assert r.json()["folders"] == ["plain"]
+
+
+def test_folders_listing_does_not_stat_every_entry(cfg, tmp_path, monkeypatch):
+    import os
+    here = tmp_path / "big"
+    for i in range(40):
+        (here / f"d{i}").mkdir(parents=True)
+        (here / f"f{i}.cbz").write_bytes(b"x")
+    calls = []
+    real = os.stat
+
+    def counting(*a, **k):
+        calls.append(a[0])
+        return real(*a, **k)
+    monkeypatch.setattr(os, "stat", counting)
+    got = folders.listing(cfg, str(here))
+    assert len(got["folders"]) == 40
+    assert len(calls) < 20   # 80 entries; only the folder itself and the shortcuts are stat-ed
+
+
+def test_folders_slow_listing_gives_up(client, monkeypatch):
+    import time
+    monkeypatch.setattr(folders, "TIMEOUT", 0.2)
+    monkeypatch.setattr(folders, "listing", lambda cfg, path="": time.sleep(2))
+    started = time.monotonic()
+    r = client.get("/api/folders", params={"path": "/"})
+    assert r.status_code == 400
+    assert r.json()["detail"] == "Loft can’t open this folder."
+    assert time.monotonic() - started < 1.5
+
+
+def test_folders_windows_drives_are_not_probed(monkeypatch):
+    import os
+    monkeypatch.setattr(os, "listdrives", lambda: ["C:\\", "Z:\\"], raising=False)
+
+    def probe(p):
+        raise AssertionError(f"probed {p}")
+    monkeypatch.setattr(os.path, "isdir", probe)
+    assert folders._drives(windows=True) == [{"label": "C:", "path": "C:\\"}, {"label": "Z:", "path": "Z:\\"}]
+
+
+def test_folders_unreadable_home_falls_back_to_books(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(folders, "_home", lambda: tmp_path / "no-such-home")
+    assert folders.listing(cfg, "")["path"] == str(cfg.books_dirs[0])

@@ -50,6 +50,8 @@ export function pickFolder({ start = "", already = [] } = {}) {
     const $ = (s) => d.querySelector(s);
     let here = null;   // the listing on show
     let chosen = null;
+    let asked = 0;     // only the latest answer is shown
+    let busy = false;
 
     const show = (l) => {
       here = l;
@@ -62,22 +64,37 @@ export function pickFolder({ start = "", already = [] } = {}) {
         : `<li class="muted fp-empty">No folders inside.</li>`;
       $("[data-list]").scrollTop = 0;
       note(alreadyNote(l.path, already));
+      // The buttons were just replaced: keep keyboard focus in the window, on the first folder.
+      if (document.activeElement !== $("[data-path]")) ($("[data-into]") || $("[data-path]")).focus();
     };
     const note = (text, bad = false) => {
       $("[data-note]").textContent = text;
       $("[data-note]").classList.toggle("is-bad", bad);
     };
     const go = async (path, { fallback = false } = {}) => {
-      try { show(await api(`/folders?path=${encodeURIComponent(path)}`)); }
-      catch (err) {
+      const mine = ++asked;
+      busy = true;
+      try {
+        const l = await api(`/folders?path=${encodeURIComponent(path)}`);
+        if (mine !== asked) return false;
+        show(l);
+        return true;
+      } catch (err) {
+        if (mine !== asked) return false;
         if (fallback) return go("");
         note(err.message, true);
         if (here) $("[data-path]").value = here.path;
+        return false;
+      } finally {
+        if (mine === asked) busy = false;
       }
     };
 
     d.addEventListener("click", (e) => {
-      if (e.target === d) { d.close(); return; }   // a tap outside closes it
+      if (e.target === d) { d.close(); return; }   // a tap outside closes it (the window has no padding)
+      // A double-click's second click, or a click while a folder is still opening, would land on
+      // whatever folder has just appeared under the pointer: ignore it.
+      if (busy || e.detail > 1) return;
       const into = e.target.closest("[data-into]");
       if (into && here) go(childPath(here.path, into.dataset.into));
       const place = e.target.closest("[data-go]");
@@ -89,7 +106,9 @@ export function pickFolder({ start = "", already = [] } = {}) {
       e.preventDefault();
       go($("[data-path]").value.trim());
     });
-    $("[data-choose]").addEventListener("click", () => {
+    $("[data-choose]").addEventListener("click", async () => {
+      const typed = $("[data-path]").value.trim();
+      if (typed && typed !== here?.path && !(await go(typed))) return;   // go to a typed path first
       if (!here) return;
       chosen = here.path;
       d.close();
