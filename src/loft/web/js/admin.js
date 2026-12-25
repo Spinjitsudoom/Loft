@@ -6,6 +6,7 @@ import { inboxLinkHTML } from "./inbox.js";
 import { overviewHTML } from "./overview.js";
 import { backupsPanelHTML, wireBackups } from "./backups.js";
 import { wireBrowse } from "./folderpick.js";
+import { coverTextHTML, wireCoverText } from "./covertextui.js";
 import { api, esc, icon } from "./api.js";
 import { state } from "./main.js";
 import { saved } from "./settings.js";
@@ -125,6 +126,7 @@ export async function renderAdmin(main) {
         `Comic Vine knows comics issue by issue: series, number, writers, artists and covers. Free with a Comic Vine account, for personal use: sign in at <a href="https://comicvine.gamespot.com/api/" target="_blank" rel="noreferrer noopener">comicvine.gamespot.com/api</a>, copy your key and paste it here.`)}
       ${accountForm(lib.metron,
         `Metron is an open comic database, with the same kind of details. Free: make an account at <a href="https://metron.cloud" target="_blank" rel="noreferrer noopener">metron.cloud</a> and enter it here.`)}
+      ${coverTextHTML(lib)}
     </section>
 
     <section class="panel" data-sections-panel>
@@ -260,6 +262,7 @@ export async function renderAdmin(main) {
     });
     form.querySelector("[data-key-remove]")?.addEventListener("click", () => save(""));
   });
+  wireCoverText(main);
   main.querySelectorAll("[data-lib]").forEach((c) => c.addEventListener("change", async () => {
     if (!(await patch({ [c.dataset.lib]: c.checked }))) c.checked = !c.checked;
     else if (c.dataset.lib === "online_lookups") renderAdmin(main);  // the switch below it follows

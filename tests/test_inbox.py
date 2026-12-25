@@ -913,3 +913,59 @@ def test_inbox_name_sure_comic_is_not_compared(cfg, box, online, comic_db, monke
     monkeypatch.setattr(covermatch, "_fetch", lambda u: pytest.fail("no comparison for a comic sure by name"))
     p = _covered(box / f"{HASH}.cbz", "Valor 003 (EC - Aug 1955)", _jpeg(_art(1), quality=95))
     assert ident(cfg, p, box).state == "sure"
+
+
+# ---------- what the cover says ----------
+
+@pytest.fixture
+def reads_covers(cfg, monkeypatch):
+    from loft import covertext
+    libsettings.update_library(cfg, {"cover_text": True})
+    monkeypatch.setattr(covertext, "state", lambda c: {"state": "ready"})
+    monkeypatch.setattr(covertext, "read", lambda c, image: [
+        covertext.Box("VALIANT", 0.98, 0.1, 0.04, 0.9, 0.22), covertext.Box("28th MARCH, 1964", 0.91, 0.5, 0.89, 0.97, 0.93)])
+
+
+def _pages_only(box, cover):
+    p = box / f"{HASH}.cbz"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("001.jpg", cover)
+        z.writestr("002.jpg", cover)
+    return p
+
+
+def test_inbox_comic_with_only_page_numbers_searches_its_cover_text(cfg, box, online, comic_db, reads_covers, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    asked, answers = online
+    answers["found"] = [issue("Valiant", 477, 1964, thumb_url="https://comicvine.gamespot.com/a/v.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1)))
+    found = ident(cfg, _pages_only(box, _jpeg(_art(1), quality=95)), box)
+    assert asked[-1]["title"] == "VALIANT" and asked[-1]["hints"].year == 1964
+    assert found.state == "sure" and found.details["series_index"] == 477.0
+
+
+def test_cover_text_alone_never_makes_a_match_sure(cfg, box, online, comic_db, reads_covers, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch, autofill
+    _, answers = online
+    answers["found"] = [issue("Valiant", 477, 1964, thumb_url="https://comicvine.gamespot.com/a/v.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: (_ for _ in ()).throw(OSError("down")))
+    monkeypatch.setattr(autofill, "comic_sure", lambda *a: True)          # even if the name rule would agree
+    found = ident(cfg, _pages_only(box, _jpeg(_art(1), quality=95)), box)
+    assert found.state == "need" and found.reason == "Its cover says “VALIANT · 28th MARCH, 1964”"
+
+
+def test_inbox_lists_what_the_cover_says(cfg, box, online, comic_db, reads_covers, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(2)))
+    p = _pages_only(box, _jpeg(_art(1), quality=95))
+    row = inbox.remember(cfg, p, "cbz", state="need")
+    assert ident(cfg, p, box).state == "need"          # reading the cover keeps what it said
+    unread = p.with_name("other.cbz")
+    unread.write_bytes(b"PK\x03\x04")
+    other = inbox.remember(cfg, unread, "cbz", state="need")
+    items = {i["id"]: i for i in inbox.listing(cfg, "need", 1)["items"]}
+    assert items[row]["cover_text"] == "VALIANT · 28th MARCH, 1964"
+    assert items[other]["cover_text"] == ""

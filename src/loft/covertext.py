@@ -17,6 +17,7 @@ import logging
 import os
 import platform
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -340,3 +341,129 @@ def read(cfg: Config, image: bytes) -> list[Box] | None:
     if reply.get("id") != rid or "boxes" not in reply:
         return None
     return [Box(str(t), float(s), float(a), float(b), float(c), float(d)) for t, s, a, b, c, d in reply["boxes"]]
+
+
+# ---------- turning what was read into a search ----------
+
+from .comicmeta import Hints  # noqa: E402
+
+LEAST_SCORE = 0.6
+MONTHS = {m: i for i, names in enumerate((("jan", "january"), ("feb", "february"), ("mar", "march"), ("apr", "april"),
+                                          ("may",), ("jun", "june"), ("jul", "july"), ("aug", "august"),
+                                          ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"),
+                                          ("dec", "december")), 1) for m in names}
+_MONTH = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+_DAY_MONTH_YEAR = re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH},?\s+((?:19|20)\d\d)\b", re.I)
+_MONTH_YEAR = re.compile(rf"\b{_MONTH},?\s+((?:19|20)\d\d)\b", re.I)
+_YEAR = re.compile(r"(?<![\d!$])((?:19\d\d)|(?:20[0-3]\d))(?!\d)")
+_NUMBER = (re.compile(r"#\s?(\d+(?:\.\d+)?)"), re.compile(r"\bNo\.?\s?(\d+(?:\.\d+)?)\b", re.I),
+           re.compile(r"\bIssue\s#?(\d+(?:\.\d+)?)\b", re.I))
+_PRICE = re.compile(r"^\s*(\d+\s?p|\d+\s?¢|\d+\s?c|\$\s?\d+(?:\.\d\d)?|£\s?\d+(?:\.\d\d)?)\s*$", re.I)
+PUBLISHERS = ("Marvel", "DC", "Dell", "Gold Key", "Harvey", "Archie", "Charlton", "EC", "Fawcett", "Image",
+              "Dark Horse", "IDW", "Valiant", "Fleetway", "IPC", "DC Thomson", "Viz", "Kodansha", "Shueisha",
+              "Tokyopop", "Boom! Studios", "Dynamite", "Oni Press", "Titan", "Atlas", "Timely", "Quality",
+              "Eclipse", "First", "Pacific", "Avatar", "Aftershock", "Vertigo", "Wildstorm", "Top Cow", "Yen Press",
+              "Seven Seas", "Dark Horse Manga", "Udon", "Fantagraphics", "Drawn & Quarterly", "Rebellion", "2000 AD")
+_NOT_NUMBER = re.compile(r"\b(19|20)\d\d\b")
+
+
+def _publisher(texts: list[str]) -> str:
+    joined = " " + " ".join(texts) + " "
+    for name in sorted(PUBLISHERS, key=len, reverse=True):
+        if re.search(rf"(?<![A-Za-z]){re.escape(name)}(?![A-Za-z])", joined, re.I):
+            return name
+    return ""
+
+
+def _is_number_or_date(text: str) -> bool:
+    t = text.strip()
+    return any(p.fullmatch(t) for p in _NUMBER) or bool(_MONTH_YEAR.search(t)) or bool(_YEAR.fullmatch(t))
+
+
+def _is_publisher(text: str) -> bool:
+    return _publisher([text.strip()]).casefold() == text.strip().casefold()
+
+
+def hints(boxes: list[Box]) -> tuple[str, Hints]:
+    """A search from a cover's text: (title, hints). The title is the biggest lettering in the top third."""
+    kept = [b for b in boxes if b.score >= LEAST_SCORE and b.text.strip() and not _PRICE.match(b.text)]
+    texts = [b.text for b in kept]
+    top = [b for b in kept if b.y0 < 0.34 and not _is_number_or_date(b.text)]
+    if top:
+        # A publisher's name isn't the title, unless it's the biggest lettering (Valiant, the weekly).
+        biggest = max(top, key=lambda b: b.y1 - b.y0)
+        top = [b for b in top if b is biggest or not _is_publisher(b.text)]
+    title, used = "", []
+    if top:
+        tallest = max(b.y1 - b.y0 for b in top)
+        used = sorted((b for b in top if b.y1 - b.y0 >= 0.6 * tallest), key=lambda b: (round(b.y0, 2), b.x0))
+        title = " ".join(" ".join(b.text.strip() for b in used).split()[:6])
+    number = ""
+    for t in texts:
+        for p in _NUMBER:
+            m = p.search(t)
+            if m and not number:
+                number = m.group(1)
+    year = month = None
+    joined = " · ".join(texts)
+    m = _DAY_MONTH_YEAR.search(joined) or _MONTH_YEAR.search(joined)
+    if m:
+        month, year = MONTHS.get(m.group(1).lower().rstrip(".")), int(m.group(2))
+    elif (y := _YEAR.search(joined)):
+        year = int(y.group(1))
+    return title, Hints(series=title if number else "", number=number, year=year, month=month,
+                        publisher=_publisher([b.text for b in kept if b not in used]))
+
+
+def said(boxes: list[Box], most: int = 120) -> str:
+    """What the cover says, for people: its confident pieces of text, in reading order."""
+    kept = [b.text.strip() for b in sorted(boxes, key=lambda b: (round(b.y0, 2), b.x0)) if b.score >= LEAST_SCORE and b.text.strip()]
+    text = " · ".join(kept)
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def cover_text(cfg: Config, path: Path, cover: bytes) -> list[Box] | None:
+    """What a file's cover says, read once per version of the file (kept in the cover_text table)."""
+    from .db import session
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    with session(cfg.db_path) as con:
+        row = con.execute("SELECT size, mtime, text FROM cover_text WHERE path = ?", (str(path),)).fetchone()
+    if row is not None and row["size"] == st.st_size and row["mtime"] == st.st_mtime:
+        return [Box(*b) for b in json.loads(row["text"])]
+    boxes = read(cfg, cover)
+    if boxes is None:
+        return None
+    with session(cfg.db_path) as con:
+        con.execute("INSERT OR REPLACE INTO cover_text(path, size, mtime, text, read_at) VALUES (?, ?, ?, ?, ?)",
+                    (str(path), st.st_size, st.st_mtime,
+                     json.dumps([[b.text, b.score, b.x0, b.y0, b.x1, b.y1] for b in boxes]), time.time()))
+    return boxes
+
+
+def said_of(cfg: Config, paths: list[str]) -> dict[str, str]:
+    """What each of these files' covers was read to say ("" when it wasn't read)."""
+    from .db import session
+    if not paths:
+        return {}
+    with session(cfg.db_path) as con:
+        rows = con.execute(f"SELECT path, text FROM cover_text WHERE path IN ({','.join('?' * len(paths))})", paths).fetchall()
+    return {r["path"]: said([Box(*b) for b in json.loads(r["text"])]) for r in rows}
+
+
+def cover_hints(cfg: Config, path: Path | None) -> tuple[str, Hints, str] | None:
+    """A search from what a comic's cover says: (title, hints, what it says), when the add-on is switched
+    on and ready and the cover gives a title or a number; else None."""
+    from . import covermatch, libsettings
+    if path is None or not libsettings.get_library(cfg).get("cover_text") or state(cfg)["state"] != "ready":
+        return None
+    cover = covermatch.file_cover(path)
+    boxes = cover_text(cfg, path, cover) if cover else None
+    if not boxes:
+        return None
+    title, found = hints(boxes)
+    if not title and not found.number:
+        return None
+    return title, found, said(boxes, 60)

@@ -230,6 +230,14 @@ CREATE TABLE IF NOT EXISTS cover_prints (    -- fingerprints of Comic Vine and M
     fetched_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cover_text (      -- what a comic file's cover was read to say (the cover-text add-on)
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    text TEXT NOT NULL,                       -- JSON: [[text, score, x0, y0, x1, y1], ...]
+    read_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbox (           -- files dropped in the inbox folder, and what Loft made of them
     id        INTEGER PRIMARY KEY,
     path      TEXT NOT NULL UNIQUE,

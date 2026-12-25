@@ -213,3 +213,69 @@ def test_the_switch_is_a_library_setting(cfg):
     assert libsettings.update_library(cfg, {"cover_text": True})["cover_text"] is True
     with pytest.raises(ValueError):
         libsettings.update_library(cfg, {"cover_text": "yes"})
+
+
+# ---------- turning cover text into a search ----------
+
+B = covertext.Box
+
+
+def test_hints_from_a_weekly():
+    boxes = [B("EVERY MONDAY", 0.95, 0.70, 0.05, 0.90, 0.08), B("VALIANT", 0.98, 0.10, 0.04, 0.90, 0.22),
+             B("3p", 0.97, 0.05, 0.05, 0.10, 0.09), B("28th MARCH, 1964", 0.91, 0.50, 0.89, 0.97, 0.93),
+             B("COMPANION PAPER TO", 0.4, 0.1, 0.3, 0.5, 0.33)]
+    title, h = covertext.hints(boxes)
+    assert title == "VALIANT"
+    assert (h.year, h.month, h.number, h.series, h.publisher) == (1964, 3, "", "", "")
+
+
+def test_hints_number_and_publisher():
+    boxes = [B("MARVEL", 0.96, 0.02, 0.02, 0.20, 0.10), B("USAUENGERS", 0.93, 0.25, 0.03, 0.95, 0.16),
+             B("#1", 0.97, 0.05, 0.14, 0.14, 0.20), B("RED HULK", 0.9, 0.3, 0.6, 0.7, 0.66)]
+    title, h = covertext.hints(boxes)
+    assert title == "USAUENGERS"
+    assert (h.number, h.publisher, h.series) == ("1", "Marvel", "USAUENGERS")
+
+
+@pytest.mark.parametrize("text,number", [("No. 12", "12"), ("Issue 7", "7"), ("Vol. 2 #12", "12"), ("#12.5", "12.5")])
+def test_hints_numbers(text, number):
+    assert covertext.hints([B("SPIDER", 0.99, 0.1, 0.02, 0.9, 0.2), B(text, 0.99, 0.1, 0.9, 0.3, 0.95)])[1].number == number
+
+
+@pytest.mark.parametrize("text,year,month", [("March 1964", 1964, 3), ("Mar. 1964", 1964, 3), ("JUNE 2016", 2016, 6),
+                                             ("1958", 1958, None), ("1899", None, None), ("12¢", None, None)])
+def test_hints_dates(text, year, month):
+    h = covertext.hints([B("TITLE", 0.99, 0.1, 0.02, 0.9, 0.2), B(text, 0.99, 0.1, 0.9, 0.3, 0.95)])[1]
+    assert (h.year, h.month) == (year, month)
+
+
+def test_hints_ignore_prices_and_low_scores():
+    boxes = [B("$3.99", 0.99, 0.0, 0.0, 0.3, 0.3), B("BLURRY", 0.4, 0.1, 0.0, 0.9, 0.3), B("SAGA", 0.99, 0.3, 0.05, 0.7, 0.2)]
+    assert covertext.hints(boxes)[0] == "SAGA"
+
+
+def test_hints_title_at_most_six_words():
+    title, _ = covertext.hints([B("ONE TWO THREE FOUR", 0.99, 0.0, 0.02, 1, 0.12), B("FIVE SIX SEVEN", 0.99, 0.0, 0.13, 1, 0.23)])
+    assert title == "ONE TWO THREE FOUR FIVE SIX"
+
+
+def test_hints_of_nothing():
+    assert covertext.hints([]) == ("", covertext.Hints())
+
+
+def test_cover_text_is_read_once_per_file(cfg, monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(covertext, "read", lambda c, image: calls.append(1) or [B("VALIANT", 0.98, 0.1, 0.04, 0.9, 0.22)])
+    f = tmp_path / "a.cbz"
+    f.write_bytes(b"x")
+    assert covertext.cover_text(cfg, f, b"cover")[0].text == "VALIANT"
+    assert covertext.cover_text(cfg, f, b"cover")[0].text == "VALIANT"
+    assert len(calls) == 1
+    f.write_bytes(b"changed")
+    covertext.cover_text(cfg, f, b"cover")
+    assert len(calls) == 2
+
+
+def test_cover_text_off_means_no_reading(cfg, monkeypatch, tmp_path):
+    monkeypatch.setattr(covertext, "read", lambda c, image: pytest.fail("the switch is off"))
+    assert covertext.cover_hints(cfg, tmp_path / "a.cbz") is None

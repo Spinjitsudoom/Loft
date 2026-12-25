@@ -22,7 +22,7 @@ import unicodedata
 from pathlib import Path
 from difflib import SequenceMatcher
 
-from . import activity, comicmeta, comicvine, covermatch, editing, libsettings, lookups, metron, openlibrary
+from . import activity, comicmeta, comicvine, covermatch, covertext, editing, libsettings, lookups, metron, openlibrary
 from .comicmeta import Hints
 from .config import Config
 from .covers import remove_cover
@@ -300,8 +300,16 @@ def fill_book(cfg: Config, book_id: int) -> str:
         if comics_waiting(cfg):
             return "waiting"  # the inbox has first call on the comic databases
     hints = comicmeta.book_hints(cfg, book_id) if comic else None
+    title = search_title(row["title"])
+    from_cover = None
+    if comic and not (hints and hints.series and hints.number) and \
+            (not title.strip() or re.fullmatch(r"[0-9a-f]{32}", title.strip().lower())):
+        # A comic named by a hash, with nothing to search by: what its cover says. Only a cover match decides.
+        from_cover = covertext.cover_hints(cfg, _comic_file(cfg, book_id))
+        if from_cover:
+            title, hints, _ = from_cover
     failed: list[str] = []
-    query = {"title": search_title(row["title"]), "comic": comic, "lang": row["language"] or "en", "hints": hints,
+    query = {"title": title, "comic": comic, "lang": row["language"] or "en", "hints": hints,
              "failed": failed}
     try:
         found = lookups.search(cfg, author=authors[0] if authors else "", **query)
@@ -315,7 +323,8 @@ def fill_book(cfg: Config, book_id: int) -> str:
         return state
     if comic_dbs:
         # Only a comic database's issue, and only when exactly one issue is sure.
-        sure = [c for c in found if c.get("source") in lookups.COMIC_SOURCES and comic_sure(row["title"], hints, c)]
+        sure = [] if from_cover else [c for c in found if c.get("source") in lookups.COMIC_SOURCES
+                                      and comic_sure(row["title"], hints, c)]
         chosen, _ = covermatch.pick(cfg, _comic_cover(cfg, book_id), found, sure)
         sure = [chosen] if chosen is not None else []
         if not sure and any(m.limited() for m in comic_dbs):

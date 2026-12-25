@@ -476,3 +476,21 @@ def test_autofill_comic_whose_cover_differs_stays_unsure(cfg, add, online, comic
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("001.jpg", _jpeg(_art(1), quality=95))
     assert autofill.fill_book(cfg, bid) == "unsure"
+
+
+def test_autofill_hash_titled_comic_uses_cover_text(cfg, add, online, comic_db, monkeypatch):
+    from test_covermatch import _art, _jpeg
+    from loft import covermatch, covertext, libsettings
+    asked, answers = online
+    libsettings.update_library(cfg, {"cover_text": True})
+    monkeypatch.setattr(covertext, "state", lambda c: {"state": "ready"})
+    monkeypatch.setattr(covertext, "read", lambda c, image: [covertext.Box("VALIANT", 0.98, 0.1, 0.04, 0.9, 0.22)])
+    answers["found"] = [cv("Valiant #477", "Valiant", 477, 1966, publisher="IPC", thumb_url="https://comicvine.gamespot.com/a/v.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(1)))
+    bid = _covered_comic(cfg, add, "9232114fcf5d3f3465bc97ca214596f0", _jpeg(_art(1), quality=95))
+    assert autofill.fill_book(cfg, bid) == "filled"
+    assert asked[-1]["title"] == "VALIANT"
+    answers["found"] = [cv("Valiant #478", "Valiant", 478, 1966, publisher="IPC", thumb_url="https://comicvine.gamespot.com/a/w.jpg")]
+    monkeypatch.setattr(covermatch, "_fetch", lambda u: _jpeg(_art(2)))
+    bid2 = _covered_comic(cfg, add, "1232114fcf5d3f3465bc97ca214596f0", _jpeg(_art(1), quality=95))
+    assert autofill.fill_book(cfg, bid2) == "unsure"          # the text found it, but the cover doesn't match

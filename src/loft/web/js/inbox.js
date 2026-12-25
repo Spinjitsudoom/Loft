@@ -33,6 +33,7 @@ function needHTML(it, waitingFor) {
     <div class="inbox-body">
       <p class="inbox-name"><span class="inbox-file">${esc(it.name)}</span>${badge}</p>
       ${it.reason ? `<p class="inbox-reason">${esc(it.reason)}</p>` : ""}
+      ${it.cover_text && !(it.reason || "").startsWith("Its cover says") ? `<p class="inbox-reason inbox-cover-text">Its cover says: ${esc(it.cover_text)}</p>` : ""}
       <form class="inbox-fields" novalidate>${fieldsHTML(kind, values)}</form>
       <p class="inbox-picked" hidden></p>
       <div class="lookup" hidden></div>

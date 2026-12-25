@@ -19,7 +19,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import activity, autofill, comicmeta, covermatch, libsettings, lookups, metron, notifications, openlibrary
+from . import activity, autofill, comicmeta, covermatch, covertext, libsettings, lookups, metron, notifications, openlibrary
 from .comicmeta import Hints
 from .config import Config
 from .covers import extract_cover
@@ -176,8 +176,13 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
         hints, guess = Hints(), {"title": "", "authors": []}
         page = _first_page(path)
         reason = f"Pages only say “{page}”" if page else "No name inside or outside"
+    # Nothing to search by: what the cover says (the cover-text add-on). Only a cover match can then decide.
+    from_cover = None if parsed else covertext.cover_hints(cfg, path)
+    if from_cover:
+        title, hints, says = from_cover
+        guess, reason = {"title": title, "authors": []}, f"Its cover says “{says}”"
     dbs = autofill.comic_sources_set(cfg) if _online(cfg) else []
-    if not parsed or not dbs:
+    if not (parsed or from_cover) or not dbs:
         return Identity("need", True, guess, hints, reason)
     if any(m.limited() for m in dbs):
         return Identity("lookup", True, guess, hints, reason)
@@ -189,7 +194,8 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
         if _refused(e):
             return Identity("need", True, guess, hints, str(e))
         return Identity("lookup", True, guess, hints, reason)
-    sure = [c for c in cands if c.get("source") in lookups.COMIC_SOURCES and autofill.comic_sure(guess["title"], hints, c)]
+    sure = [] if from_cover else [c for c in cands if c.get("source") in lookups.COMIC_SOURCES
+                                  and autofill.comic_sure(guess["title"], hints, c)]
     chosen, why = covermatch.pick(cfg, covermatch.file_cover(path), cands, sure)
     if chosen is not None:
         return Identity("sure", True, _from_match(chosen), hints, match=chosen)
@@ -802,6 +808,9 @@ def listing(cfg: Config, section: str, page: int = 1) -> dict:
               "same_book": {"id": r["same_book"], "title": r["same_title"]} if r["same_title"] is not None else None,
               "has_cover": (r["fmt"] or "") in WITH_COVERS and r["state"] not in ("notbook", "cantopen")}
              for r in rows]
+    says = covertext.said_of(cfg, [r["path"] for r in rows])
+    for item, r in zip(items, rows):
+        item["cover_text"] = says.get(r["path"], "")
     return {"summary": summary(cfg), "items": items, "page": page, "pages": max(1, -(-total // PAGE))}
 
 
