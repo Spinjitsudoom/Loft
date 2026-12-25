@@ -78,6 +78,7 @@ def get_library(cfg: Config) -> dict:
         "backup_every": stored.get("backup_every", "day"),  # back up the library: "day", "week" or "off"
         "backup_dir": stored.get("backup_dir", ""),  # where backups go; "" for the data folder's backups
         "backup_keep": stored.get("backup_keep", 0),  # how many to keep: 0 for a week of days, then 8 weeks
+        "inbox_dir": stored.get("inbox_dir", ""),  # a folder for batches of books, filed by Loft; "" for none
         "google_books": bool(google_books_key(cfg, stored)),  # whether a key is saved, never the key
         "hardcover": bool(hardcover_token(cfg, stored)),
         "isbndb": bool(isbndb_key(cfg, stored)[0]),
@@ -192,6 +193,38 @@ def _folders(value) -> list[str]:
     return result
 
 
+def inbox_dir(cfg: Config) -> Path | None:
+    value = get_library(cfg)["inbox_dir"]
+    return Path(value) if value else None
+
+
+def _inbox_folder(value, books: list[str]) -> str:
+    """The inbox: "" for none, or a full path Loft can read and write, apart from every books folder
+    (the scan would add its files as they are, hash names and all)."""
+    if not isinstance(value, str):
+        raise ValueError("inbox_dir must be a path")
+    if not value.strip():
+        return ""
+    path = Path(value.strip()).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"Inbox: use the full path, starting from the top ({value})")
+    if not path.is_dir():
+        raise ValueError(f"Inbox: Loft can’t find a folder at {path}")
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        raise ValueError(f"Inbox: Loft needs to read and write in {path}")
+    real = path.resolve()
+    for d in books:
+        rd = Path(d).resolve()
+        if real == rd:
+            raise ValueError(f"Inbox: {path} is a books folder. Pick a folder of its own.")
+        if real.is_relative_to(rd):
+            raise ValueError(f"Inbox: {path} is inside the books folder {d}, so its files would be added as "
+                             "they are. Pick a folder outside it.")
+        if rd.is_relative_to(real):
+            raise ValueError(f"Inbox: {path} holds the books folder {d}. Pick a folder of its own.")
+    return str(path)
+
+
 def _backup_folder(value, books: list[str], data_dir: Path | None) -> str:
     """Where backups go: "" for the data folder, or a full path to a folder Loft can read and write,
     neither inside nor around a books folder (Loft only reads those, except uploads), and not
@@ -280,6 +313,8 @@ def _clean(patch: dict, current: dict, data_dir: Path | None = None) -> dict:
                 raise ValueError("backup_keep must be 0 (a week of days, then weeks), 5, 10 or 30")
         elif key == "backup_dir":
             value = _backup_folder(value, clean.get("books_dirs", current["books_dirs"]), data_dir)
+        elif key == "inbox_dir":
+            value = _inbox_folder(value, clean.get("books_dirs", current["books_dirs"]))
         elif key in ("allow_txt", "online_lookups", "auto_lookup", "join_requests", "check_updates",
                      "auto_install"):
             if not isinstance(value, bool):

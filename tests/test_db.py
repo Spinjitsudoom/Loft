@@ -122,3 +122,11 @@ def test_old_library_gains_spine_colors(tmp_path):
     assert "spine_colors" in {r["name"] for r in con.execute("PRAGMA table_info(books)")}
     assert con.execute("SELECT spine_colors FROM books").fetchone()["spine_colors"] is None
     con.close()
+
+
+def test_inbox_table_exists(tmp_path):
+    con = connect(tmp_path / "f.db")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(inbox)")}
+    con.close()
+    assert {"id", "path", "size", "mtime", "seen_at", "state", "fmt", "reason", "guess", "hints",
+            "same_book", "digest"} <= cols

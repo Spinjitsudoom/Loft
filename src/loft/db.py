@@ -224,6 +224,21 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_book ON messages(book_id, id);
 
 -- New books filled in by themselves (autofill.py): where each is, and what was filled, to undo it.
+CREATE TABLE IF NOT EXISTS inbox (           -- files dropped in the inbox folder, and what Loft made of them
+    id        INTEGER PRIMARY KEY,
+    path      TEXT NOT NULL UNIQUE,
+    size      INTEGER NOT NULL,
+    mtime     REAL NOT NULL,
+    seen_at   REAL NOT NULL,          -- when this size and time were first seen (a file still copying changes)
+    state     TEXT NOT NULL,          -- waiting, lookup, need, copy, same, notbook, cantopen, filed, failed
+    fmt       TEXT,
+    reason    TEXT NOT NULL DEFAULT '',
+    guess     TEXT NOT NULL DEFAULT '{}',   -- the details Loft would file it with
+    hints     TEXT NOT NULL DEFAULT '{}',   -- a comic's series, number, year, month, publisher, volume
+    same_book INTEGER REFERENCES books(id) ON DELETE SET NULL,
+    digest    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS autofill (
     book_id  INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
     state    TEXT NOT NULL,  -- waiting, filled, unsure, complete, before (there first), undone

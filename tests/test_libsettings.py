@@ -17,7 +17,7 @@ def test_defaults_come_from_config(cfg):
     assert lib == {"name": "", "books_dirs": [str(cfg.books_dirs[0])], "upload_dir": str(cfg.books_dirs[0]),
                    "scan_interval_minutes": cfg.scan_interval_minutes, "allow_txt": False, "online_lookups": True, "auto_lookup": True,
                    "google_books": False, "hardcover": False, "isbndb": False, "comicvine": False, "metron": False, "join_requests": False, "check_updates": True, "auto_install": True,
-                   "backup_every": "day", "backup_dir": "", "backup_keep": 0, "sections": [], "sections_suggested": True}
+                   "backup_every": "day", "backup_dir": "", "backup_keep": 0, "inbox_dir": "", "sections": [], "sections_suggested": True}
 
 
 def test_name_round_trips_and_is_tidied(cfg):
@@ -255,3 +255,29 @@ def test_metron_account_saved_together(cfg, monkeypatch):
     assert checked == [("reader", "s3cret-pass")] and lib["metron"] is True
     assert "s3cret-pass" not in repr(lib)
     assert libsettings.update_library(cfg, {"metron_user": "", "metron_password": ""})["metron"] is False
+
+
+# ---------- the inbox ----------
+
+def test_inbox_must_stand_apart(cfg, tmp_path):
+    books = cfg.books_dirs[0]
+    with pytest.raises(ValueError, match="is a books folder"):
+        libsettings.update_library(cfg, {"inbox_dir": str(books)})
+    (books / "inbox").mkdir()
+    with pytest.raises(ValueError, match="is inside the books folder"):
+        libsettings.update_library(cfg, {"inbox_dir": str(books / "inbox")})
+    with pytest.raises(ValueError, match="holds the books folder"):
+        libsettings.update_library(cfg, {"inbox_dir": str(tmp_path)})
+    with pytest.raises(ValueError, match="can’t find"):
+        libsettings.update_library(cfg, {"inbox_dir": str(tmp_path / "nowhere")})
+    with pytest.raises(ValueError, match="full path"):
+        libsettings.update_library(cfg, {"inbox_dir": "inbox"})
+
+
+def test_inbox_saved_and_cleared(cfg, tmp_path):
+    inbox = tmp_path / "drop"
+    inbox.mkdir()
+    assert libsettings.update_library(cfg, {"inbox_dir": str(inbox)})["inbox_dir"] == str(inbox)
+    assert libsettings.inbox_dir(cfg) == inbox
+    assert libsettings.update_library(cfg, {"inbox_dir": ""})["inbox_dir"] == ""
+    assert libsettings.inbox_dir(cfg) is None
