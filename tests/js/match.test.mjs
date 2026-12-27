@@ -11,7 +11,7 @@ const ISSUE = { title: "Other", authors: ["Chase Craig", "Walt Kelly"], publishe
 
 test("applyMatch replaces what the match has", () => {
   const v = applyMatch(FORM, ISSUE);
-  assert.equal(v.title, "T");
+  assert.equal(v.title, "Other");
   assert.equal(v.authors, "Chase Craig, Walt Kelly");
   assert.equal(v.published, "1962-03");
   assert.equal(v.series, "Four Color");
@@ -56,4 +56,13 @@ test("comicHints sends what the form says, leaving out what's empty", () => {
     { series: "Batman", number: "423", year: "1988", month: "9", publisher: "DC" });
   assert.deepEqual(comicHints({ series: "", series_index: null, published: "1962", publisher: "" }), { year: "1962" });
   assert.deepEqual(comicHints({ series: "Saga", series_index: 12.5, published: "", publisher: "" }), { series: "Saga", number: "12.5" });
+});
+
+test("applyMatch replaces a hash-named comic's title", () => {
+  const v = applyMatch({ ...FORM, title: "6a69fc5ea185a25e6095e77174dbaa1c" }, { ...ISSUE, title: "Uncanny X-Men #142" });
+  assert.equal(v.title, "Uncanny X-Men #142");
+});
+
+test("applyMatch keeps the title when the match has none", () => {
+  assert.equal(applyMatch(FORM, { ...ISSUE, title: "" }).title, "T");
 });

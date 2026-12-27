@@ -7,11 +7,12 @@ const COMIC_SOURCES = { "Comic Vine": "https://comicvine.gamespot.com/", Metron:
 const list = (v) => (v || []).join(", ");
 const has = (v) => (Array.isArray(v) ? v.length > 0 : v != null && String(v).trim() !== "");
 
-/** The form's values after picking match `c`: every field the match has replaces what's there; the
- *  title only fills an empty one. A comic database's match brings its credit; any other clears it. */
+/** The form's values after picking match `c`: every field the match has replaces what's there, the
+ *  title included. A comic database's match brings its credit; any other clears it. */
 export function applyMatch(values, c) {
   const v = { ...values };
-  if (!String(v.title || "").trim() && has(c.title)) v.title = c.title;
+  const before = String(v.title || "");
+  if (has(c.title)) v.title = c.title;
   if (has(c.authors)) v.authors = list(c.authors);
   if (has(c.tags)) v.tags = list(c.tags);
   for (const k of ["publisher", "published", "language", "description"]) if (has(c[k])) v[k] = c[k];
@@ -21,7 +22,7 @@ export function applyMatch(values, c) {
     v.series = c.series;
     v.series_index = c.series_index == null ? "" : String(c.series_index).replace(/\.0$/, "");
   } else if (!String(v.series || "").trim()) {
-    const s = seriesFromTitle(v.title || "") || seriesFromTitle(c.title || "");
+    const s = seriesFromTitle(before) || seriesFromTitle(c.title || "");
     if (s) { v.series = s.series; v.series_index = String(s.index); }
   }
   const site = COMIC_SOURCES[c.source];

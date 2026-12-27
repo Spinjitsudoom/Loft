@@ -192,7 +192,7 @@ goes away when **Online lookups** are off.
 ## Adding and editing books (admins)
 
 - **+ → Add books**: drop files, check the details (from the file, and with **Look up details**),
-  save. Picking a match puts all its details in the form; the title stays yours.
+  save. Picking a match puts all its details in the form, its title included.
 - **Look up details** asks Hardcover, Google Books, ISBNdb and Open Library, and AniList for manga.
   For comics it asks **Comic Vine** and **Metron** first, by the issue's title, or by series and
   number. Each needs a free key or account, added in Library settings. Details from them are credited
