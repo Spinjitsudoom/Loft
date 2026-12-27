@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.2.2rc13",
+    "date": "2026-12-27",
+    "new": [],
+    "fixed": [
+      "Picking a match in Look up details replaces the title too, so a comic named by a string of letters gets its real title.",
+      "Blank pages and “no picture” placeholders are no longer compared, a back or variant cover no longer stands in for the front one, and a cover match that contradicts a comic’s name is left for you to decide."
+    ]
+  },
+  {
     "version": "0.2.2rc12",
     "date": "2026-12-25",
     "new": [

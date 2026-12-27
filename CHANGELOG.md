@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2rc13 (2026-12-27, test build)
+
+- Look up details: picking a match replaces the title too (a hash-named comic kept its hash).
+- Cover matching: blank pages and "no picture" placeholders aren't compared; back and variant covers
+  don't stand in for the front; a cover match that contradicts the comic's name isn't taken by itself;
+  a search from cover text alone needs a closer cover; Look up details waits at most 3 seconds for
+  pictures.
+- Releases carry only the server, desktop and Android downloads, not the cover-text packs.
+
 ## 0.2.2rc12 (2026-12-25, test build)
 
 - Comics are matched by their cover: autofill, the inbox and Look up details compare a comic's cover
