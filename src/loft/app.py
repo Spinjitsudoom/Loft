@@ -711,8 +711,9 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                 hints = comicmeta.Hints(*(getattr(from_file, f) or getattr(given, f) or getattr(stored, f) for f in
                                           ("series", "number", "year", "month", "publisher", "volume")))
         errors: list = []
+        where: list = []
         found = _lookup(lookups.search, title=title, author=author, isbn=isbn, comic=comic, lang=lang[:20], hints=hints,
-                        errors=errors)
+                        errors=errors, asked=where)
         if comic and found and (book or (inbox_file and user.admin)):
             # Matches whose cover is this comic's come first. Pictures that take too long are skipped.
             path = autofill._comic_file(cfg, book) if book else inbox.file_path(cfg, inbox_file)
@@ -731,7 +732,8 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
                 if d <= covermatch.MATCH:
                     found[i]["cover_match"] = True
             found = sorted(found, key=lambda c: not c.get("cover_match"))
-        return {"matches": found, "unanswered": [{"source": n, "reason": str(e)} for n, e in errors]}
+        return {"matches": found, "unanswered": [{"source": n, "reason": str(e)} for n, e in errors],
+                "asked": [{"source": "Comic Vine", "where": where}] if where else []}
 
     @app.get("/api/covertext")
     def covertext_state(_: User = Depends(admin_user)):

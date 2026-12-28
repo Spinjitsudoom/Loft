@@ -197,7 +197,7 @@ goes away when **Online lookups** are off.
   For comics it asks **Comic Vine** and **Metron** first, by the issue's title, or by series and
   number. Each needs a free key or account, added in Library settings. Details from them are credited
   on the book's page. Matches whose cover is the comic's own come first, marked **Cover matches**,
-  and the list says when Comic Vine or Metron didn't answer.
+  and the list says when Comic Vine or Metron didn't answer, and which runs Comic Vine looked in.
 - **Comics are matched by their cover.** Autofill and the inbox compare a comic's cover with the
   covers of the issues a search found: one matching cover settles it, and a clearly different cover
   stops a match its name alone would have made.
@@ -232,6 +232,8 @@ After each scan, and a minute after files arrive, Loft looks at every file that 
   as `Author/Title/Title.epub` or `Series/Series #003.cbz`.
 - **Copies** of a file already in the library go to the inbox's own `Copies` folder. Loft never
   deletes them by itself.
+- **Another copy of a comic you have**, with the same series and number and the same cover, is
+  listed as possibly already in the library, without asking Comic Vine or Metron.
 
 The **Inbox** page (beside Activity in Library settings) lists the rest: fill in a title or series,
 **Look up details**, then **File it**; add a file to a book you already have; move it to Copies; or

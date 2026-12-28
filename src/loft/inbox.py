@@ -176,6 +176,10 @@ def _comic(cfg: Config, path: Path, inbox: Path) -> Identity:
         hints, guess = Hints(), {"title": "", "authors": []}
         page = _first_page(path)
         reason = f"Pages only say “{page}”" if page else "No name inside or outside"
+    # Another copy of a comic the library already has: its cover says so, with no database asked.
+    twin = library_copy(cfg, path, hints) if hints.series and hints.number else None
+    if twin is not None:
+        return Identity("sure", True, twin, hints, "Its cover matches a comic already in the library")
     # Nothing to search by: what the cover says (the cover-text add-on). Only a cover match can then decide.
     from_cover = None if parsed else covertext.cover_hints(cfg, path)
     if from_cover:
@@ -475,6 +479,33 @@ def find_copy(cfg: Config, path: Path, size: int) -> int | None:
     return None
 
 
+def library_copy(cfg: Config, path: Path, hints: Hints) -> dict | None:
+    """The details of a comic already in the library with this series name and number and this file's
+    cover; None if there's none. "Uncanny X-Men Annual 015" needs no year when the library has #15."""
+    try:
+        number = float(comicmeta._number(hints.number))
+    except ValueError:
+        return None
+    ours = comicmeta.words(hints.series)
+    with session(cfg.db_path) as con:
+        rows = con.execute("SELECT * FROM books WHERE source = '' AND series != '' AND series_index = ? ORDER BY id",
+                           (number,)).fetchall()
+    rows = [r for r in rows if ours and comicmeta.words(r["series"]) == ours]
+    cover = covermatch.file_cover(path) if rows else None
+    mine = covermatch.fingerprint(cover) if cover else None
+    if mine is None:
+        return None
+    for r in rows:
+        theirs = autofill._comic_file(cfg, r["id"])
+        picture = covermatch.file_cover(theirs) if theirs else None
+        found = covermatch.fingerprint(picture) if picture else None
+        if found is not None and covermatch.distance(mine, found) <= covermatch.MATCH:
+            return {"title": r["title"], "authors": json.loads(r["authors"] or "[]"), "series": r["series"],
+                    "series_index": r["series_index"], "description": "", "publisher": r["publisher"] or "",
+                    "published": r["published"] or "", "language": r["language"] or "", "tags": []}
+    return None
+
+
 def same_book(cfg: Config, details: dict, comic: bool, hints: Hints) -> int | None:
     """A book already in the library that this file is another copy or kind of: the same comic series
     and number, or the same title and an author in common."""
@@ -685,7 +716,7 @@ def refuse_copy(cfg: Config, row_id: int) -> None:
                          "Move it to Copies instead.")
 
 
-REOPEN = "2026-12-28"       # bump when an update decides comics better; they're then looked at again
+REOPEN = "2026-12-28.2"     # bump when an update decides comics better; they're then looked at again
 REOPENED = "inbox_comics_reopened"
 
 

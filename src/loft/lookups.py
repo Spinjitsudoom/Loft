@@ -112,10 +112,11 @@ def merge_issues(found: list[dict]) -> list[dict]:
     return out
 
 
-def _comic_sources(cfg: Config, title: str, hints: Hints) -> list[tuple[str, object]]:
+def _comic_sources(cfg: Config, title: str, hints: Hints, asked: list | None = None) -> list[tuple[str, object]]:
     sources = []
     if comicvine.key(cfg):
-        sources.append(("Comic Vine", partial(comicvine.search, cfg, title=title, hints=hints)))
+        sources.append(("Comic Vine", partial(comicvine.search, cfg, title=title, hints=hints,
+                                              asked=[] if asked is None else asked)))
     if metron.key(cfg)[0]:
         sources.append(("Metron", partial(metron.search, cfg, title=title, hints=hints)))
     return sources
@@ -157,9 +158,10 @@ def _together(by_isbn, by_title, title: str):
 
 def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", comic: bool = False,
            lang: str = "", hints: Hints | None = None, failed: list | None = None,
-           errors: list | None = None) -> list[dict]:
+           errors: list | None = None, asked: list | None = None) -> list[dict]:
     """Matches from every source. `failed`, when given, gets the names of the sources that didn't answer
-    (autofill must know when a comic database failed, even though another source answered)."""
+    (autofill must know when a comic database failed, even though another source answered); `asked`
+    gets where Comic Vine looked."""
     has_title = bool((title or "").strip())
     by_isbn = len(normal_isbn(isbn)) in (10, 13)
     if not has_title and not by_isbn and not (comic and hints and hints.series):
@@ -167,7 +169,7 @@ def search(cfg: Config, *, title: str = "", author: str = "", isbn: str = "", co
     openlibrary._allowed(cfg)
     query = {"title": title, "author": author, "isbn": isbn}
     ask_anilist = ("AniList", partial(anilist.search, cfg, title=title, author=author))
-    comics = _comic_sources(cfg, title, hints or Hints()) if comic and (has_title or (hints and hints.series)) else []
+    comics = _comic_sources(cfg, title, hints or Hints(), asked) if comic and (has_title or (hints and hints.series)) else []
     first = _sources(cfg, query, comic=comic, has_title=has_title)
     # With an ISBN and a title, both are looked for: the title too, in case the ISBN is another book's.
     second = _sources(cfg, {**query, "isbn": ""}, comic=False, has_title=False) if by_isbn and has_title else []

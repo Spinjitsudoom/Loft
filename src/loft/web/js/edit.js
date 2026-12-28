@@ -88,16 +88,18 @@ export async function showLookup(box, { title = "", author = "", isbn = "", comi
   box.innerHTML = `<p class="lookup-note">Looking it up…</p>`;
   // Editions in your language (and with a description) come first.
   const q = new URLSearchParams({ title, author, isbn, comic, lang: navigator.language || "", ...(book ? { book } : {}), ...(inbox ? { inbox } : {}), ...(comic ? hints : {}) });
-  let found, unanswered;
+  let found, unanswered, asked;
   try {
-    ({ matches: found, unanswered = [] } = await api(`/lookup?${q}`));
+    ({ matches: found, unanswered = [], asked = [] } = await api(`/lookup?${q}`));
   } catch (e) {
     box.innerHTML = `<p class="lookup-note">${esc(e.message)}</p>`;
     return;
   }
   if (covers) found = found.filter((c) => c.cover_url);
   // A comic database that didn't answer is said, even when others did.
-  const silent = unanswered.map((u) => `<p class="lookup-note lookup-silent">${esc(u.source)} didn’t answer: ${esc(u.reason)}</p>`).join("");
+  // Where a comic database looked, so a miss can be explained ("no run named “UXM”").
+  const silent = unanswered.map((u) => `<p class="lookup-note lookup-silent">${esc(u.source)} didn’t answer: ${esc(u.reason)}</p>`).join("")
+    + asked.map((a) => `<p class="lookup-note lookup-where">${esc(a.source)} looked in: ${a.where.map(esc).join("; ")}</p>`).join("");
   if (!found.length) {
     box.innerHTML = `${silent}<p class="lookup-note">${covers ? "No cover for this one online. Upload a picture instead."
       : "Nothing online knows this one. Fill the details in by hand."}</p>`;

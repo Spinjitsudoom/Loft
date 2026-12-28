@@ -1000,3 +1000,39 @@ def test_comics_waiting_for_you_are_decided_again_once_per_update_and_rar_tool(c
         con.execute("UPDATE inbox SET state = 'need' WHERE fmt = 'cbr'")
     assert inbox.reopen_comics(cfg, tool="tar.exe") == 0
     assert inbox.reopen_comics(cfg, tool="7z.exe") == 1
+
+
+# ---------- another copy of a comic already in the library, by its cover ----------
+
+def _row_of(cfg, path):
+    with session(cfg.db_path) as con:
+        return dict(con.execute("SELECT * FROM inbox WHERE path = ?", (str(path),)).fetchone())
+
+
+def _library_annual(cfg, box, cover: bytes) -> int:
+    first = _covered(box / "first.cbz", "UXM Annual 15", cover)
+    return inbox.file_one(cfg, inbox.remember(cfg, first, "cbz"),
+                          details("The Uncanny X-Men Annual #15", [], series="The Uncanny X-Men Annual",
+                                  series_index=15.0), locked=[])
+
+
+def test_a_comic_whose_cover_matches_the_library_copy_is_set_aside_without_asking(cfg, box, online, comic_db):
+    from test_covermatch import _art, _jpeg
+    asked, _ = online
+    bid = _library_annual(cfg, box, _jpeg(_art(1), quality=95))
+    p = _covered(box / "Uncanny X-Men Annual 015.cbz", "1991 UXM Annual 15", _jpeg(_art(1), quality=70))
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    r = _row_of(cfg, p)
+    assert r["state"] == "same" and r["same_book"] == bid
+    assert asked == []          # no comic database asked: the library already has it
+
+
+def test_a_different_cover_under_the_same_name_is_still_looked_up(cfg, box, online, comic_db):
+    from test_covermatch import _art, _jpeg
+    asked, _ = online
+    _library_annual(cfg, box, _jpeg(_art(1), quality=95))
+    p = _covered(box / "Uncanny X-Men Annual 015.cbz", "UXM Annual 15", _jpeg(_art(2), quality=95))
+    inbox.run(cfg, now=T)
+    inbox.run(cfg, now=T + 61)
+    assert _row_of(cfg, p)["state"] == "need" and len(asked) == 1

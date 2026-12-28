@@ -217,8 +217,18 @@ def _volume_order(v: dict, hints: Hints) -> tuple:
             -(_number(v.get("start_year")) or 0))
 
 
-def search(cfg: Config, *, title: str = "", hints: Hints | None = None) -> list[dict]:
-    """Issues that could be this comic, best first."""
+def _run_name(v: dict) -> str:
+    """"Uncanny X-Men Annual (2006, 1 issue)", for saying where Loft looked."""
+    count = _number(v.get("count_of_issues"))
+    said = [s for s in (_str(v.get("start_year")),
+                        f"{count:g} issue{'' if count == 1 else 's'}" if count is not None else "") if s]
+    return f"{_str(v.get('name'))} ({', '.join(said)})" if said else _str(v.get("name"))
+
+
+def search(cfg: Config, *, title: str = "", hints: Hints | None = None, asked: list | None = None) -> list[dict]:
+    """Issues that could be this comic, best first. `asked`, when given, gets where Comic Vine looked:
+    the runs it asked for the issue, and any search by words."""
+    asked = [] if asked is None else asked
     _allowed(cfg)
     hints = hints or Hints()
     api_key = key(cfg)
@@ -231,11 +241,15 @@ def search(cfg: Config, *, title: str = "", hints: Hints | None = None) -> list[
         volumes.sort(key=lambda v: _volume_order(v, hints))
         if volumes and not _volume_order(volumes[0], hints)[0]:
             volumes = [v for v in volumes if not _volume_order(v, hints)[0]]   # skip runs too short to reach it
+        if not volumes:
+            asked.append(f"no run named “{hints.series}”")
         for v in volumes[:3]:
             if isinstance(v.get("id"), int):
+                asked.append(_run_name(v))
                 found += _results(_ask(api_key, "/issues/", filter=f"volume:{v['id']},issue_number:{hints.number}",
                                        field_list=ISSUE_LIST, limit=RESULTS))
     if not found and (title or hints.series).strip():
+        asked.append(f"a search for “{(title or hints.series).strip()}”")
         found = _results(_ask(api_key, "/search/", query=(title or hints.series).strip(), resources="issue",
                               field_list=ISSUE_LIST, limit=RESULTS))
     found = [i for i in found if isinstance(i.get("id"), int)]

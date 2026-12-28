@@ -77,7 +77,7 @@ def comic_sources(monkeypatch, sources):
     seen = {}
 
     def comic(name, extra):
-        def search(cfg, *, title="", hints=None):
+        def search(cfg, *, title="", hints=None, asked=None):
             seen[name] = hints
             return [{**ISSUE, **extra, "source": name}]
         return search
@@ -173,7 +173,7 @@ def _cv_issues(monkeypatch, urls):
     monkeypatch.setattr(anilist, "search", lambda cfg, **q: [])
     monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
     monkeypatch.setattr(metron, "key", lambda cfg: ("", ""))
-    monkeypatch.setattr(comicvine, "search", lambda cfg, *, title="", hints=None: [
+    monkeypatch.setattr(comicvine, "search", lambda cfg, *, title="", hints=None, asked=None: [
         {**ISSUE, "source": "Comic Vine", "title": f"Batman #{i}", "series": "Batman", "series_index": float(i),
          "cover_year": 1988, "thumb_url": u} for i, u in enumerate(urls, 1)])
 
@@ -247,3 +247,16 @@ def test_lookup_inbox_param_ignored_for_members(cfg, client, sources, monkeypatc
     monkeypatch.setattr(covermatch, "file_cover", lambda p: pytest.fail("members can't compare inbox files"))
     _cv_issues(monkeypatch, ["https://comicvine.gamespot.com/a/1.jpg"])
     assert member.get("/api/lookup?title=Batman&comic=true&inbox=1").status_code == 200
+
+
+def test_lookup_says_where_comic_vine_looked(cfg, client, sources, monkeypatch):
+    monkeypatch.setattr(comicvine, "key", lambda cfg: "k")
+    monkeypatch.setattr(metron, "key", lambda cfg: ("", ""))
+
+    def looked(cfg, *, title="", hints=None, asked=None):
+        asked.append("Uncanny X-Men Annual (2006, 1 issue)")
+        return []
+    monkeypatch.setattr(comicvine, "search", looked)
+    monkeypatch.setattr(anilist, "search", lambda cfg, **q: [])
+    r = client.get("/api/lookup?title=Uncanny+X-Men+Annual&comic=true&series=Uncanny+X-Men+Annual&number=15").json()
+    assert r["asked"] == [{"source": "Comic Vine", "where": ["Uncanny X-Men Annual (2006, 1 issue)"]}]

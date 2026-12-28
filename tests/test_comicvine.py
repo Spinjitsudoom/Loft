@@ -57,9 +57,9 @@ def cv(cfg, monkeypatch):
         if path.startswith("/volume/4050-"):
             return {"status_code": 1, "results": VOLUMES[int(path.split("-")[1].strip("/"))]}
         if path == "/volumes/":
-            return {"status_code": 1, "results": answers.get("volumes") or [VOLUMES[77]]}
+            return {"status_code": 1, "results": answers["volumes"] if "volumes" in answers else [VOLUMES[77]]}
         if path == "/issues/":
-            return {"status_code": 1, "results": [AVATAR_4]}
+            return {"status_code": 1, "results": answers.get("issues", [AVATAR_4])}
         raise AssertionError(path)
 
     monkeypatch.setattr(comicvine, "_get", fake)
@@ -190,3 +190,26 @@ def test_stays_inside_the_hourly_limit(cfg, cv, monkeypatch):
     with pytest.raises(comicvine.Limited):
         comicvine._ask(KEY, "/search/", query="c")
     assert len(asked) == n and comicvine.limited()
+
+
+def test_it_says_which_runs_it_asked_about(cfg, cv):
+    """Look up details shows where Comic Vine looked, so a miss can be explained."""
+    _, answers = cv
+    answers["volumes"] = [
+        {"id": 2006, "name": "Uncanny X-Men Annual", "start_year": "2006", "count_of_issues": 1},
+        {"id": 2014, "name": "Uncanny X-Men Annual", "start_year": "2014", "count_of_issues": 2},
+    ]
+    answers["issues"] = []      # neither run has a #15
+    notes: list = []
+    comicvine.search(cfg, title="Uncanny X-Men Annual #15", hints=Hints(series="Uncanny X-Men Annual", number="15"),
+                     asked=notes)
+    assert notes == ["Uncanny X-Men Annual (2014, 2 issues)", "Uncanny X-Men Annual (2006, 1 issue)",
+                     "a search for “Uncanny X-Men Annual #15”"]
+
+
+def test_it_says_when_no_run_has_the_name(cfg, cv):
+    _, answers = cv
+    answers["volumes"] = []
+    notes: list = []
+    comicvine.search(cfg, title="UXM #321", hints=Hints(series="UXM", number="321"), asked=notes)
+    assert notes[0] == "no run named “UXM”"

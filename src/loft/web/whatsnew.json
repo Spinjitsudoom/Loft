@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.2rc16",
+    "date": "2026-12-28",
+    "new": [
+      {"title": "Where Comic Vine looked", "text": "Look up details says which runs Comic Vine looked in, so you can see why a comic wasn’t found."}
+    ],
+    "fixed": [
+      "A second copy of a comic you already have, with the same cover, is spotted in the inbox without asking Comic Vine."
+    ]
+  },
+  {
     "version": "0.2.2rc15",
     "date": "2026-12-28",
     "new": [],

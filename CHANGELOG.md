@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2rc16 (2026-12-28, test build)
+
+- Inbox: a comic with the same series, number and cover as one already in the library is listed as
+  possibly already in the library, without asking Comic Vine or Metron. Waiting comics are checked
+  again once after this update.
+- Look up details says which runs Comic Vine looked in ("Uncanny X-Men Annual (2006, 1 issue)"), or
+  that no run has the name.
+
 ## 0.2.2rc15 (2026-12-28, test build)
 
 - Comic Vine: a comic named without a year ("Uncanny X-Men 215") is looked for in the run long enough
