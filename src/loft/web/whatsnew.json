@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2rc15",
+    "date": "2026-12-28",
+    "new": [],
+    "fixed": [
+      "Comics named without a year, like “Uncanny X-Men 215”, now find the right series on Comic Vine, so their cover can match, and comics waiting in the inbox are tried again."
+    ]
+  },
+  {
     "version": "0.2.2rc14",
     "date": "2026-12-28",
     "new": [],

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2rc15 (2026-12-28, test build)
+
+- Comic Vine: a comic named without a year ("Uncanny X-Men 215") is looked for in the run long enough
+  to reach its number (the 1963 one), not just the three newest runs, so its cover can match.
+- Comics the inbox left for you are decided again once after this update, and whenever the RAR tool
+  changes.
+
 ## 0.2.2rc14 (2026-12-28, test build)
 
 - CBR (RAR) comics open on Windows without installing anything: Loft uses WinRAR's or 7-Zip's tool from
