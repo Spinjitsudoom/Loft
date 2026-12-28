@@ -83,7 +83,8 @@ def sniff(path: Path, allow_txt: bool = False) -> tuple[str | None, str]:
             return None, "damaged"
         return (fmt, "book") if fmt else (None, "notbook")
     if head.startswith(b"Rar!"):
-        import rarfile
+        from .comics import rar
+        rarfile = rar()
         names = _listed(path, rarfile.RarFile, (rarfile.RarCannotExec,))
         if names == "damaged" or names == [] or (names and not _rar_whole(path, rarfile)):
             return None, "damaged"

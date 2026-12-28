@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2rc14",
+    "date": "2026-12-28",
+    "new": [],
+    "fixed": [
+      "CBR comics now show their covers and pages on Windows without installing anything, and comics that had no cover get one from their file."
+    ]
+  },
+  {
     "version": "0.2.2rc13",
     "date": "2026-12-27",
     "new": [],

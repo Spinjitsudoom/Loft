@@ -351,6 +351,7 @@ def scan(cfg: Config) -> ScanResult:
                         (REPORT_KEY, json.dumps(report)))
             _log_scan(con, report, added_books, removed_books)
     read_comics_once(cfg)
+    comic_covers_once(cfg)
     result = ScanResult(report["added"], report["updated"], report["removed"])
     log.info("Scan finished: %s added, %s updated, %s removed", result.added, result.updated, result.removed)
     return result
@@ -394,6 +395,40 @@ def read_comics_once(cfg: Config) -> int:
             changed += 1
     with session(cfg.db_path) as con:
         con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", (COMICS_READ, str(time.time())))
+    return changed
+
+
+COMIC_COVERS = "comic_covers_tool"   # meta key: the RAR tool comics without a cover were last tried with
+
+
+def comic_covers_once(cfg: Config, tool: str | None = None) -> int:
+    """Comics with no cover get one from their file: once, and again whenever the program that unpacks
+    RAR changes (a scan skips unchanged files, so a comic it couldn't open before would stay bare).
+    A cover the admin removed or chose stays as it is."""
+    from .comics import rar_tool
+    tool = rar_tool() if tool is None else tool
+    if not tool:
+        return 0
+    with session(cfg.db_path) as con:
+        done = con.execute("SELECT value FROM meta WHERE key = ?", (COMIC_COVERS,)).fetchone()
+        if done and done["value"] == tool:
+            return 0
+        rows = con.execute("SELECT b.id, f.path, f.format FROM books b JOIN book_files f ON f.book_id = b.id "
+                           "WHERE b.has_cover = 0 AND f.format IN ('cbz', 'cbr', 'cb7') GROUP BY b.id").fetchall()
+    changed = 0
+    for row in rows:
+        path = Path(row["path"])
+        image = extract_cover(path, row["format"]) if path.is_file() else None
+        if not image:
+            continue
+        with session(cfg.db_path) as con:
+            if "cover" in locked_fields(con, row["id"]):
+                continue
+            _set_cover(cfg, con, row["id"], image)
+            changed += con.execute("SELECT has_cover FROM books WHERE id = ?", (row["id"],)).fetchone()[0]
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (COMIC_COVERS, tool))
     return changed
 
 

@@ -187,3 +187,16 @@ def test_name_sure():
     assert not name_sure(Hints("UXM", "250"))
     assert not name_sure(Hints("Valiant Annual", "", 1972))
     assert not name_sure(Hints("Spider-Man", "2099", 1992))   # "Spider-Man 2099" is a series, not issue 2099
+
+
+def test_comics_without_a_cover_get_one_from_their_file_once_per_rar_tool(cfg, make_cbz):
+    bid = _book_with_file(cfg, make_cbz(cfg.books_dirs[0] / "Uncanny X-Men 267.cbz"), has_cover=0)
+    kept = _book_with_file(cfg, make_cbz(cfg.books_dirs[0] / "Other.cbz"), has_cover=0, locked=json.dumps(["cover"]))
+    assert scanner.comic_covers_once(cfg, tool="tar.exe") == 1
+    with session(cfg.db_path) as con:
+        covers = dict(con.execute("SELECT id, has_cover FROM books").fetchall())
+    assert covers[bid] == 1 and covers[kept] == 0        # a cover the admin removed stays removed
+    assert scanner.comic_covers_once(cfg, tool="tar.exe") == 0
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE books SET has_cover = 0 WHERE id = ?", (bid,))
+    assert scanner.comic_covers_once(cfg, tool="7z.exe") == 1   # a new RAR tool tries again

@@ -52,7 +52,8 @@ Loft backs it up by itself, every day, into its backups folder; in Library setti
 choose how often, how many to keep, and another folder (another drive is safer). Your books
 themselves are never changed, and uninstalling Loft leaves this folder where it is.
 
-CBR comics need a RAR tool: Windows 10 and later and macOS already have one (tar); on Linux install
-unar, unrar or 7z.
+CBR comics need a RAR tool. Windows 10 and later and macOS already have one (tar), which opens most;
+for the few it can't, install 7-Zip or WinRAR and Loft uses that instead. On Linux install unar,
+unrar or 7z.
 
 More: https://github.com/Spinjitsudoom/Loft

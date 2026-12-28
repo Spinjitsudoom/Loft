@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2rc14 (2026-12-28, test build)
+
+- CBR (RAR) comics open on Windows without installing anything: Loft uses WinRAR's or 7-Zip's tool from
+  Program Files when there is one, else Windows' own tar (page names with brackets included).
+- Comics without a cover get one from their file after the next scan, and again whenever the RAR tool
+  changes.
+
 ## 0.2.2rc13 (2026-12-27, test build)
 
 - Look up details: picking a match replaces the title too (a hash-named comic kept its hash).
