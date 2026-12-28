@@ -4,7 +4,7 @@ import { coverHTML } from "./cover.js";
 import { saved } from "./settings.js";
 
 const GROUPS = {
-  damaged: ["Files that won’t open", "These files are damaged. Download one to check it, or replace it in the books folder."],
+  damaged: ["Files that won’t open", "Loft couldn’t open these. Try one again, download it to check it, or delete it if it’s really damaged."],
   protected: ["Protected books", "These have copy protection (DRM), so Loft can’t open them. They can still be downloaded."],
   unreachable_folder: ["Folders Loft can’t reach", "Their books stay as they were until the folder is back. Is the share mounted?"],
   unreadable_folder: ["Folders Loft isn’t allowed to read", "Books inside them stay as they were. Check the folder’s permissions."],
@@ -30,7 +30,9 @@ function itemHTML(item) {
   const k = item.kind;
   if (k === "damaged" || k === "protected") {
     return `<li>${bookLine(item.book, ` · ${esc(item.format.toUpperCase())}`)}
-      <span class="check-actions"><a class="btn btn-small" href="/api/files/${item.file_id}" download>${icon("download")}Download</a>${ignoreBtn(item)}</span></li>`;
+      <span class="check-actions"><a class="btn btn-small" href="/api/files/${item.file_id}" download>${icon("download")}Download</a>
+        <button class="btn btn-small" type="button" data-retry="${item.file_id}">Try again</button>
+        <button class="btn btn-small btn-quiet" type="button" data-delete-file="${item.file_id}" data-title="${esc(item.book.title)}" data-format="${esc(item.format.toUpperCase())}">Delete…</button>${ignoreBtn(item)}</span></li>`;
   }
   if (k.endsWith("_folder") || k === "calibre_missing") {
     return `<li><code class="check-path">${esc(item.path)}</code>
@@ -81,6 +83,28 @@ export async function renderCheck(main) {
       saved(e.message);
       b.disabled = false;
     }
+  }));
+  main.querySelectorAll("[data-retry]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const { status } = await api(`/check/files/${b.dataset.retry}/retry`, { method: "POST" });
+      if (status === "ok") {
+        saved("It opens now");
+        renderCheck(main);
+      } else {
+        saved(status === "protected" ? "It still has copy protection" : "It still won’t open");
+        b.disabled = false;
+      }
+    } catch (e) { saved(e.message); b.disabled = false; }
+  }));
+  main.querySelectorAll("[data-delete-file]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Delete “${b.dataset.title}” (${b.dataset.format})?\n\nThe file is removed from the books folder on the disk, for good.`)) return;
+    b.disabled = true;
+    try {
+      const { name } = await api(`/check/files/${b.dataset.deleteFile}`, { method: "DELETE" });
+      saved(`Deleted ${name}`);
+      renderCheck(main);
+    } catch (e) { saved(e.message); b.disabled = false; }
   }));
   main.querySelectorAll("[data-ignore]").forEach((b) => b.addEventListener("click", async () => {
     await api("/check/ignored", { method: "POST", body: { kind: b.dataset.ignore, key: b.dataset.key } });

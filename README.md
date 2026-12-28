@@ -209,7 +209,9 @@ goes away when **Online lookups** are off.
   sure of.
 - **Edit** on any book's page: details, cover, and for page books their layout.
 - **Library check** (Library settings): books without covers, authors or tags, damaged or
-  protected files, possible duplicates, gaps in series. For books with no tags or no cover,
+  protected files, possible duplicates, gaps in series. A file that won't open can be tried again
+  or deleted from the disk (books from a Calibre library are left to Calibre); they're also tried
+  again by themselves when Loft gets a new way to open them. For books with no tags or no cover,
   **Look them up one by one** goes through them: each is looked up (its title tidied first, and by
   title alone if the author finds nothing), you pick the match, and only what's missing is filled in.
 - **Google Books** needs a free key (Library settings): it knows the editions themselves, like

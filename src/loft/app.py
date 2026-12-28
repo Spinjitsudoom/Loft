@@ -1041,6 +1041,22 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             raise HTTPException(400, str(e))
         return {"ok": True}
 
+    @app.post("/api/check/files/{file_id}/retry")
+    def check_file_again(file_id: int, _: User = Depends(admin_user)):
+        try:
+            return {"status": check.try_again(cfg, file_id)}
+        except LookupError:
+            raise HTTPException(404, "No such file")
+
+    @app.delete("/api/check/files/{file_id}")
+    def delete_check_file(file_id: int, me: User = Depends(admin_user)):
+        try:
+            return {"name": check.delete_file(cfg, file_id, user_id=me.id)}
+        except LookupError:
+            raise HTTPException(404, "No such file")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @app.delete("/api/check/ignored")
     def unignore(body: CheckItem, _: User = Depends(admin_user)):
         try:

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.2rc17",
+    "date": "2026-12-28",
+    "new": [
+      {"title": "Try again or delete", "text": "In the library check, each file that won’t open can be tried again, or deleted from the disk."}
+    ],
+    "fixed": [
+      "Comics that open fine no longer show as files that won’t open: Loft tries them again."
+    ]
+  },
+  {
     "version": "0.2.2rc16",
     "date": "2026-12-28",
     "new": [

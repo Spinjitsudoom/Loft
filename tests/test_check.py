@@ -156,3 +156,72 @@ def test_books_with_no_tags(cfg, add):
     check.ignore(cfg, "no_tags", str(bare))
     assert bare not in {i["book"]["id"] for i in items(cfg, "no_tags")}
     assert [x["label"] for x in check.list_ignored(cfg) if x["kind"] == "no_tags"] == ["Bare"]
+
+
+def _file_id(cfg, name):
+    with session(cfg.db_path) as con:
+        return con.execute("SELECT id FROM book_files WHERE path LIKE ?", (f"%{name}",)).fetchone()["id"]
+
+
+def test_files_that_wont_open_are_tried_again_when_the_rar_program_changes(cfg, shelf_lib, monkeypatch):
+    wont_open = sorted([_file_id(cfg, "Broken.pdf"), _file_id(cfg, "Locked.pdf")])
+    calls = []
+    monkeypatch.setattr(check.pages, "manifest", lambda c, fid: calls.append(fid))
+    check.check_files(cfg, tool="C:\\Program Files\\7-Zip\\7z.exe")
+    assert sorted(calls) == wont_open             # only those that didn't open; they open now
+    assert items(cfg, "damaged") == items(cfg, "protected") == []
+    check.check_files(cfg, tool="C:\\Program Files\\7-Zip\\7z.exe")
+    assert sorted(calls) == wont_open             # same program: not tried again
+
+
+def test_try_again_clears_a_file_that_opens_now(cfg, shelf_lib, monkeypatch):
+    broken = _file_id(cfg, "Broken.pdf")
+    assert check.try_again(cfg, broken) == "damaged"
+    monkeypatch.setattr(check.pages, "manifest", lambda c, fid: None)
+    assert check.try_again(cfg, broken) == "ok"
+    assert items(cfg, "damaged") == []
+
+
+def test_deleting_a_file_that_wont_open(cfg, shelf_lib):
+    broken = _file_id(cfg, "Broken.pdf")
+    path = cfg.books_dirs[0] / "Broken.pdf"
+    assert check.delete_file(cfg, broken) == "Broken.pdf"
+    assert not path.exists()
+    assert "Broken" not in book_ids(cfg)
+    assert items(cfg, "damaged") == []
+    with session(cfg.db_path) as con:
+        assert con.execute("SELECT kind, book_title FROM activity WHERE kind = 'books.removed'").fetchall() != []
+    scan(cfg)
+    assert "Broken" not in book_ids(cfg)
+
+
+def test_only_files_that_wont_open_can_be_deleted_here(cfg, shelf_lib):
+    good = _file_id(cfg, "Good.pdf")
+    with pytest.raises(ValueError):
+        check.delete_file(cfg, good)
+    assert (cfg.books_dirs[0] / "Good.pdf").exists()
+
+
+def test_a_calibre_book_is_left_to_calibre(cfg, shelf_lib):
+    broken = _file_id(cfg, "Broken.pdf")
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE books SET calibre_id = 7 WHERE id = (SELECT book_id FROM book_files WHERE id = ?)",
+                    (broken,))
+    with pytest.raises(ValueError, match="Calibre"):
+        check.delete_file(cfg, broken)
+    assert (cfg.books_dirs[0] / "Broken.pdf").exists()
+
+
+def test_try_again_and_delete_routes(client, cfg):
+    check.check_files(cfg)
+    item = next(i for i in client.get("/api/check").json()["items"] if i["kind"] == "protected")
+    fid = item["file_id"]
+    assert client.post(f"/api/check/files/{fid}/retry").json() == {"status": "protected"}
+    assert client.post("/api/check/files/999999/retry").status_code == 404
+    r = client.delete(f"/api/check/files/{fid}")
+    assert r.status_code == 200 and r.json()["name"]
+    assert client.delete(f"/api/check/files/{fid}").status_code == 404
+    client.post("/api/users", json={"username": "sam", "password": "samsamsam"})
+    client.post("/api/login", json={"username": "sam", "password": "samsamsam"})
+    assert client.post(f"/api/check/files/{fid}/retry").status_code == 403
+    assert client.delete(f"/api/check/files/{fid}").status_code == 403

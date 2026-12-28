@@ -28,32 +28,89 @@ MAX_MISSING = 50
 ARTICLE = re.compile(r"^(the|a|an)\s+")
 
 
-def check_files(cfg: Config) -> None:
-    """Try each new or changed book file, and remember whether it opens."""
+RECHECK = "2026-12-28"     # bump when an update opens more files; those that didn't open are tried again
+RECHECKED = "file_checks_redone"
+
+
+def check_files(cfg: Config, tool: str | None = None) -> None:
+    """Try each new or changed book file, and remember whether it opens. Files that didn't open are tried
+    again after an update that opens more (RECHECK), and whenever the program that unpacks RAR changes."""
+    from .comics import rar_tool
+    stamp = f"{RECHECK}|{rar_tool() if tool is None else tool}"
     with session(cfg.db_path) as con:
+        done = con.execute("SELECT value FROM meta WHERE key = ?", (RECHECKED,)).fetchone()
+        if not done or done["value"] != stamp:
+            con.execute("DELETE FROM file_checks WHERE status != 'ok'")
+            con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = "
+                        "excluded.value", (RECHECKED, stamp))
         todo = con.execute(
             "SELECT f.id, f.format, f.mtime FROM book_files f LEFT JOIN file_checks c ON c.file_id = f.id "
             "WHERE c.file_id IS NULL OR c.mtime != f.mtime").fetchall()
     for f in todo:
-        if f["format"] not in pages.READABLE and f["format"] not in READABLE_FLOW:
-            continue
-        try:
-            if f["format"] in pages.READABLE:
-                pages.manifest(cfg, f["id"])
-            else:
-                flowbooks.open_flow(cfg, f["id"])
-            status = "ok"
-        except Unreadable as e:
-            status = e.kind if e.kind in ("damaged", "protected") else "ok"
-        except LookupError:
-            continue  # gone since the scan
-        except Exception:
-            log.info("Couldn't open book file %s", f["id"], exc_info=True)
-            status = "damaged"
-        with session(cfg.db_path) as con:
-            con.execute("INSERT INTO file_checks(file_id, mtime, status) VALUES (?, ?, ?) ON CONFLICT(file_id) "
-                        "DO UPDATE SET mtime = excluded.mtime, status = excluded.status", (f["id"], f["mtime"], status))
+        _check_one(cfg, f)
     _work_out_title_sources(cfg)
+
+
+def _check_one(cfg: Config, f) -> str | None:
+    """Open one file and note the result: 'ok', 'damaged' or 'protected' (None: not a kind Loft opens, or gone)."""
+    if f["format"] not in pages.READABLE and f["format"] not in READABLE_FLOW:
+        return None
+    try:
+        if f["format"] in pages.READABLE:
+            pages.manifest(cfg, f["id"])
+        else:
+            flowbooks.open_flow(cfg, f["id"])
+        status = "ok"
+    except Unreadable as e:
+        status = e.kind if e.kind in ("damaged", "protected") else "ok"
+    except LookupError:
+        return None  # gone since the scan
+    except Exception:
+        log.info("Couldn't open book file %s", f["id"], exc_info=True)
+        status = "damaged"
+    with session(cfg.db_path) as con:
+        con.execute("INSERT INTO file_checks(file_id, mtime, status) VALUES (?, ?, ?) ON CONFLICT(file_id) "
+                    "DO UPDATE SET mtime = excluded.mtime, status = excluded.status", (f["id"], f["mtime"], status))
+    return status
+
+
+def _file(cfg: Config, file_id: int):
+    with session(cfg.db_path) as con:
+        f = con.execute("SELECT f.id, f.format, f.mtime, f.path, f.book_id, b.title, b.source, b.calibre_id, "
+                        "c.status FROM book_files f JOIN books b ON b.id = f.book_id "
+                        "LEFT JOIN file_checks c ON c.file_id = f.id WHERE f.id = ?", (file_id,)).fetchone()
+    if f is None:
+        raise LookupError(file_id)
+    return f
+
+
+def try_again(cfg: Config, file_id: int) -> str:
+    """Open one file again now. Returns 'ok', 'damaged' or 'protected'."""
+    return _check_one(cfg, _file(cfg, file_id)) or "ok"
+
+
+def delete_file(cfg: Config, file_id: int, *, user_id: int | None = None) -> str:
+    """Remove a file that won't open from the disk, and its book from the library if it has no other file.
+    Returns the file's name. Raises ValueError when it isn't one of those, or can't be removed."""
+    from . import activity
+    from .scanner import _delete_book
+    f = _file(cfg, file_id)
+    if f["status"] not in ("damaged", "protected"):
+        raise ValueError("Only files that won’t open can be deleted here.")
+    if f["calibre_id"] is not None or f["source"]:
+        raise ValueError("This book is in a Calibre library. Remove it in Calibre instead.")
+    path = Path(f["path"])
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        raise ValueError(f"Couldn’t delete it: {e.strerror or e}") from None
+    with session(cfg.db_path) as con:
+        con.execute("DELETE FROM book_files WHERE id = ?", (file_id,))
+        if not con.execute("SELECT 1 FROM book_files WHERE book_id = ?", (f["book_id"],)).fetchone():
+            _delete_book(cfg, con, f["book_id"])
+        activity.record(con, "books.removed", f"deleted {path.name}, which wouldn’t open", user_id=user_id,
+                        book_title=f["title"])
+    return path.name
 
 
 def _work_out_title_sources(cfg: Config) -> None:

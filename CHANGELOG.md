@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2rc17 (2026-12-28, test build)
+
+- Library check: files that won't open are tried again after an update, and whenever the program
+  that unpacks RAR comics changes. CBR comics checked before Windows could open them no longer
+  show as damaged.
+- Library check: **Try again** and **Delete…** on each file that won't open. Delete asks first, then
+  removes the file from the books folder and its book from the library; it's noted in the activity
+  log. Books from a Calibre library are left to Calibre.
+
 ## 0.2.2rc16 (2026-12-28, test build)
 
 - Inbox: a comic with the same series, number and cover as one already in the library is listed as
