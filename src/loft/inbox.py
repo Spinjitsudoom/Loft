@@ -685,6 +685,26 @@ def refuse_copy(cfg: Config, row_id: int) -> None:
                          "Move it to Copies instead.")
 
 
+REOPEN = "2026-12-28"       # bump when an update decides comics better; they're then looked at again
+REOPENED = "inbox_comics_reopened"
+
+
+def reopen_comics(cfg: Config, tool: str | None = None) -> int:
+    """Comics the inbox left for the owner are decided again: once after an update that matches comics
+    better (REOPEN), and again whenever the program that unpacks RAR changes. Returns how many."""
+    from .comics import rar_tool
+    stamp = f"{REOPEN}|{rar_tool() if tool is None else tool}"
+    with session(cfg.db_path) as con:
+        done = con.execute("SELECT value FROM meta WHERE key = ?", (REOPENED,)).fetchone()
+        if done and done["value"] == stamp:
+            return 0
+        n = con.execute("UPDATE inbox SET state = 'waiting', seen_at = 0 WHERE state = 'need' AND fmt IN "
+                        f"({', '.join('?' * len(COMICS))})", tuple(COMICS)).rowcount
+        con.execute("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (REOPENED, stamp))
+    return n
+
+
 def run(cfg: Config, now: float | None = None) -> dict:
     """One pass over the inbox. Returns how many files are in each state ({} with no inbox)."""
     folder = libsettings.inbox_dir(cfg)
@@ -692,6 +712,7 @@ def run(cfg: Config, now: float | None = None) -> dict:
         return {}
     now = time.time() if now is None else now
     with _pass_lock:
+        reopen_comics(cfg)
         with session(cfg.db_path) as con:
             before = sum(_counts(con).get(s, 0) for s in NEEDS_YOU)
         filed, down = 0, set()

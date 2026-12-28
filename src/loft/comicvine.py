@@ -34,7 +34,7 @@ PER_HOUR = 190      # requests to each kind of resource in an hour; Comic Vine a
 LIMIT_FOR = 3600    # seconds to leave Comic Vine alone after it says the key is limited
 ISSUE_LIST = "id,name,issue_number,cover_date,volume,image,site_detail_url"
 ISSUE_DETAIL = ISSUE_LIST + ",description,deck,person_credits"
-VOLUME = "id,name,start_year,publisher"
+VOLUME = "id,name,start_year,publisher,count_of_issues"
 WRITERS = ("writer", "script", "plotter", "story")
 ARTISTS = ("penciler", "penciller", "artist", "pencils")
 FAILED = "Comic Vine didn’t answer; try again in a moment, or fill the details in by hand"
@@ -206,6 +206,17 @@ def _candidate(api_key: str, issue: dict) -> dict:
     }
 
 
+def _volume_order(v: dict, hints: Hints) -> tuple:
+    """Runs most likely to hold this issue first: ones long enough to reach its number, then the exact
+    name, then ones started by its year, then the newest. Without a year, "Uncanny X-Men 254" is the
+    1963 run, not the three newest that stop near #20."""
+    number, count = _number(hints.number), _number(v.get("count_of_issues"))
+    return (bool(number and count and number > count and number >= 1),
+            words(_str(v.get("name"))) != words(hints.series or ""),
+            not (hints.year and (_number(v.get("start_year")) or 9999) <= hints.year),
+            -(_number(v.get("start_year")) or 0))
+
+
 def search(cfg: Config, *, title: str = "", hints: Hints | None = None) -> list[dict]:
     """Issues that could be this comic, best first."""
     _allowed(cfg)
@@ -217,8 +228,9 @@ def search(cfg: Config, *, title: str = "", hints: Hints | None = None) -> list[
     if hints.series and hints.number:
         name = hints.series.replace(",", " ")
         volumes = _results(_ask(api_key, "/volumes/", filter=f"name:{name}", field_list=VOLUME, limit=RESULTS))
-        volumes.sort(key=lambda v: (not (hints.year and (_number(v.get("start_year")) or 9999) <= hints.year),
-                                    -(_number(v.get("start_year")) or 0)))
+        volumes.sort(key=lambda v: _volume_order(v, hints))
+        if volumes and not _volume_order(volumes[0], hints)[0]:
+            volumes = [v for v in volumes if not _volume_order(v, hints)[0]]   # skip runs too short to reach it
         for v in volumes[:3]:
             if isinstance(v.get("id"), int):
                 found += _results(_ask(api_key, "/issues/", filter=f"volume:{v['id']},issue_number:{hints.number}",

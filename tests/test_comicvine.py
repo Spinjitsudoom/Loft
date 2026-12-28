@@ -57,7 +57,7 @@ def cv(cfg, monkeypatch):
         if path.startswith("/volume/4050-"):
             return {"status_code": 1, "results": VOLUMES[int(path.split("-")[1].strip("/"))]}
         if path == "/volumes/":
-            return {"status_code": 1, "results": [VOLUMES[77]]}
+            return {"status_code": 1, "results": answers.get("volumes") or [VOLUMES[77]]}
         if path == "/issues/":
             return {"status_code": 1, "results": [AVATAR_4]}
         raise AssertionError(path)
@@ -84,6 +84,32 @@ def test_series_and_number_go_through_the_volume(cfg, cv):
     assert found[0]["title"] == "The Search Part 1" and found[0]["series_index"] == 4.0
     issues = [q for p, q in asked if p.endswith("/issues/")]
     assert issues and issues[0]["filter"] == "volume:77,issue_number:4"
+
+
+def test_a_number_beyond_newer_runs_finds_the_long_old_one(cfg, cv):
+    """"Uncanny X-Men 254" has no year: the three newest runs stop near #20-#35, so #254 is the 1963 run."""
+    asked, answers = cv
+    answers["volumes"] = [
+        {"id": 2018, "name": "Uncanny X-Men", "start_year": "2018", "count_of_issues": 22},
+        {"id": 2016, "name": "Uncanny X-Men", "start_year": "2016", "count_of_issues": 19},
+        {"id": 2013, "name": "Uncanny X-Men", "start_year": "2013", "count_of_issues": 35},
+        {"id": 1963, "name": "Uncanny X-Men", "start_year": "1963", "count_of_issues": 544},
+        {"id": 1, "name": "Uncanny X-Men: First Class", "start_year": "2009", "count_of_issues": 300},
+    ]
+    comicvine.search(cfg, title="Uncanny X-Men #254", hints=Hints(series="Uncanny X-Men", number="254"))
+    issues = [q["filter"] for p, q in asked if p.endswith("/issues/")]
+    assert issues[0] == "volume:1963,issue_number:254"
+    assert "volume:2018,issue_number:254" not in issues
+    assert [p for p, q in asked if p.endswith("/volumes/")] and "count_of_issues" in next(
+        q["field_list"] for p, q in asked if p.endswith("/volumes/"))
+
+
+def test_with_no_issue_counts_the_newest_runs_still_come_first(cfg, cv):
+    asked, answers = cv
+    answers["volumes"] = [{"id": n, "name": "Avatar", "start_year": str(n)} for n in (2010, 2012, 2014, 2016)]
+    comicvine.search(cfg, title="Avatar #4", hints=Hints(series="Avatar", number="4"))
+    issues = [q["filter"] for p, q in asked if p.endswith("/issues/")]
+    assert issues[:3] == ["volume:2016,issue_number:4", "volume:2014,issue_number:4", "volume:2012,issue_number:4"]
 
 
 def test_only_top_five_get_details(cfg, cv):

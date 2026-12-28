@@ -980,3 +980,23 @@ def test_inbox_lists_what_the_cover_says(cfg, box, online, comic_db, reads_cover
     items = {i["id"]: i for i in inbox.listing(cfg, "need", 1)["items"]}
     assert items[row]["cover_text"] == "VALIANT · 28th MARCH, 1964"
     assert items[other]["cover_text"] == ""
+
+
+# ---------- comics left for the owner are looked at again after an update that can do better ----------
+
+def test_comics_waiting_for_you_are_decided_again_once_per_update_and_rar_tool(cfg, box):
+    from loft.db import session
+    with session(cfg.db_path) as con:
+        for path, state, fmt in ((box / "Uncanny X-Men 254.cbr", "need", "cbr"), (box / "a.epub", "need", "epub"),
+                                 (box / "Uncanny X-Men 255.cbz", "same", "cbz")):
+            con.execute("INSERT INTO inbox(path, size, mtime, seen_at, state, fmt, reason) VALUES (?, 1, 1, 5, ?, ?, 'Named')",
+                        (str(path), state, fmt))
+    assert inbox.reopen_comics(cfg, tool="tar.exe") == 1
+    with session(cfg.db_path) as con:
+        states = dict(con.execute("SELECT fmt, state FROM inbox").fetchall())
+        seen = con.execute("SELECT seen_at FROM inbox WHERE fmt = 'cbr'").fetchone()[0]
+    assert states == {"cbr": "waiting", "epub": "need", "cbz": "same"} and seen == 0
+    with session(cfg.db_path) as con:
+        con.execute("UPDATE inbox SET state = 'need' WHERE fmt = 'cbr'")
+    assert inbox.reopen_comics(cfg, tool="tar.exe") == 0
+    assert inbox.reopen_comics(cfg, tool="7z.exe") == 1
