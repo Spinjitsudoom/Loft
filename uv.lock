@@ -461,7 +461,7 @@ wheels = [
 
 [[package]]
 name = "loft"
-version = "0.2.2rc17"
+version = "0.2.2rc18"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

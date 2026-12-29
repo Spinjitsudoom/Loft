@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2rc18",
+    "date": "2026-12-29",
+    "new": [],
+    "fixed": [
+      "Deleting a file that won’t open works for books from a Calibre library too."
+    ]
+  },
+  {
     "version": "0.2.2rc17",
     "date": "2026-12-28",
     "new": [

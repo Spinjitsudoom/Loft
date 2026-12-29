@@ -91,14 +91,13 @@ def try_again(cfg: Config, file_id: int) -> str:
 
 def delete_file(cfg: Config, file_id: int, *, user_id: int | None = None) -> str:
     """Remove a file that won't open from the disk, and its book from the library if it has no other file.
+    Calibre's own database isn't touched: Calibre goes on listing the book, and that's set aside here.
     Returns the file's name. Raises ValueError when it isn't one of those, or can't be removed."""
     from . import activity
     from .scanner import _delete_book
     f = _file(cfg, file_id)
     if f["status"] not in ("damaged", "protected"):
         raise ValueError("Only files that won’t open can be deleted here.")
-    if f["calibre_id"] is not None or f["source"]:
-        raise ValueError("This book is in a Calibre library. Remove it in Calibre instead.")
     path = Path(f["path"])
     try:
         path.unlink(missing_ok=True)
@@ -106,6 +105,8 @@ def delete_file(cfg: Config, file_id: int, *, user_id: int | None = None) -> str
         raise ValueError(f"Couldn’t delete it: {e.strerror or e}") from None
     with session(cfg.db_path) as con:
         con.execute("DELETE FROM book_files WHERE id = ?", (file_id,))
+        if f["calibre_id"] is not None:
+            con.execute("INSERT OR IGNORE INTO check_ignored(kind, key) VALUES ('calibre_missing', ?)", (f["path"],))
         if not con.execute("SELECT 1 FROM book_files WHERE book_id = ?", (f["book_id"],)).fetchone():
             _delete_book(cfg, con, f["book_id"])
         activity.record(con, "books.removed", f"deleted {path.name}, which wouldn’t open", user_id=user_id,
@@ -150,8 +151,10 @@ def problems(cfg: Config) -> dict:
         for r in con.execute("SELECT c.file_id, c.status, f.book_id, f.format FROM file_checks c "
                              "JOIN book_files f ON f.id = c.file_id WHERE c.status != 'ok' ORDER BY f.path"):
             if r["book_id"] in cards:
-                items.append({"kind": r["status"], "key": str(r["file_id"]), "book": cards[r["book_id"]][0],
-                              "file_id": r["file_id"], "format": r["format"]})
+                card, row = cards[r["book_id"]]
+                items.append({"kind": r["status"], "key": str(r["file_id"]), "book": card,
+                              "file_id": r["file_id"], "format": r["format"],
+                              "calibre": row["calibre_id"] is not None})
 
         if report:
             for kind, field in (("unreachable_folder", "unreachable"), ("unreadable_folder", "unreadable"),

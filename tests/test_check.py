@@ -202,14 +202,19 @@ def test_only_files_that_wont_open_can_be_deleted_here(cfg, shelf_lib):
     assert (cfg.books_dirs[0] / "Good.pdf").exists()
 
 
-def test_a_calibre_book_is_left_to_calibre(cfg, shelf_lib):
+def test_a_calibre_books_file_is_deleted_and_calibres_listing_set_aside(cfg, shelf_lib):
     broken = _file_id(cfg, "Broken.pdf")
+    path = cfg.books_dirs[0] / "Broken.pdf"
     with session(cfg.db_path) as con:
         con.execute("UPDATE books SET calibre_id = 7 WHERE id = (SELECT book_id FROM book_files WHERE id = ?)",
                     (broken,))
-    with pytest.raises(ValueError, match="Calibre"):
-        check.delete_file(cfg, broken)
-    assert (cfg.books_dirs[0] / "Broken.pdf").exists()
+    assert next(i for i in items(cfg, "damaged"))["calibre"] is True
+    assert check.delete_file(cfg, broken) == "Broken.pdf"
+    assert not path.exists()
+    assert "Broken" not in book_ids(cfg)
+    with session(cfg.db_path) as con:     # Calibre still lists it; that's not shown as a problem
+        assert con.execute("SELECT 1 FROM check_ignored WHERE kind = 'calibre_missing' AND key = ?",
+                           (str(path),)).fetchone()
 
 
 def test_try_again_and_delete_routes(client, cfg):

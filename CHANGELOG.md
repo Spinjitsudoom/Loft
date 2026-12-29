@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2rc18 (2026-12-29, test build)
+
+- Library check: **Delete…** now works for books from a Calibre library too. The file is removed from
+  the disk; Calibre's own database isn't changed, so Calibre still lists the book, and that listing is
+  set aside in the check instead of showing as a missing file.
+
 ## 0.2.2rc17 (2026-12-28, test build)
 
 - Library check: files that won't open are tried again after an update, and whenever the program
@@ -7,7 +13,7 @@
   show as damaged.
 - Library check: **Try again** and **Delete…** on each file that won't open. Delete asks first, then
   removes the file from the books folder and its book from the library; it's noted in the activity
-  log. Books from a Calibre library are left to Calibre.
+  log.
 
 ## 0.2.2rc16 (2026-12-28, test build)
 
