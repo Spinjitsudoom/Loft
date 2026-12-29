@@ -135,6 +135,9 @@ phone keep the app itself for opening offline), run `sudo tailscale serve --bg 4
 - Comics tell Loft about themselves: the `ComicInfo.xml` inside many CBZ and CBR files, and names
   like `Valor 003 (EC - Aug 1955)` or `Pinocchio -- Four Color, Volume 2, 1962 mar -- Dell`.
 - Calibre libraries are recognised: titles, authors, series and covers come from them once.
+  **Leave Calibre…** (Library settings, under Books folders) makes them Loft's own: each book keeps
+  its details, its files move to Author/Title/Title (Series/Series #003 for a comic), and Calibre's
+  files (metadata.db, and each folder's metadata.opf and cover.jpg) are deleted.
 
 ## Finding books
 

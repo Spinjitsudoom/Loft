@@ -25,7 +25,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, comicmeta, covermatch, covertext, fixedpage, inbox, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, covermatch, covertext, fixedpage, inbox, leavecalibre, loans, overview, ratings, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -58,6 +58,10 @@ class AdminFlag(BaseModel):
 
 class NewPassword(BaseModel):
     password: str = ""
+
+
+class CalibreRoot(BaseModel):
+    root: str
 
 
 class CheckItem(BaseModel):
@@ -1022,6 +1026,19 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
         if queued and scan_on_start:
             scanner.filler.trigger()
         return {"queued": queued}
+
+    # ---------- leaving Calibre ----------
+
+    @app.get("/api/calibre")
+    def calibre_libraries(_: User = Depends(admin_user)):
+        return leavecalibre.libraries(cfg)
+
+    @app.post("/api/calibre/leave")
+    def leave_calibre(body: CalibreRoot, me: User = Depends(admin_user)):
+        try:
+            return leavecalibre.leave(cfg, body.root, user_id=me.id)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     # ---------- the library check ----------
 

@@ -62,10 +62,10 @@ function keyForm(name, isSaved, label, placeholder, hint) {
 }
 
 export async function renderAdmin(main) {
-  const [users, scan, lib, check, joining, sections, waiting, wanted, auto, update, saves, figures, inboxSummary] = await Promise.all([api("/users"), api("/scan"),
+  const [users, scan, lib, check, joining, sections, waiting, wanted, auto, update, saves, figures, inboxSummary, calibreLibs] = await Promise.all([api("/users"), api("/scan"),
     api("/library"), api("/check"), api("/join-requests"), api("/sections"), api("/submissions"), api("/requests"),
     api("/autofill"), api("/updates"), api("/backups"), api("/overview").catch(() => null),
-    api("/inbox?state=need").then((r) => r.summary).catch(() => null)]);
+    api("/inbox?state=need").then((r) => r.summary).catch(() => null), api("/calibre").catch(() => [])]);
   const autoText = auto.filled.length || auto.unsure.length
     ? [auto.filled.length && `${auto.filled.length} ${auto.filled.length === 1 ? "book" : "books"} filled in`,
       auto.unsure.length && `${auto.unsure.length} without a sure match`].filter(Boolean).join(", ")
@@ -155,6 +155,12 @@ export async function renderAdmin(main) {
             : `<button class="btn btn-small" type="button" data-upload-dir="${esc(d)}">Put new books here</button>`}
           ${lib.books_dirs.length > 1 ? `<button class="btn btn-small" type="button" data-remove-dir="${esc(d)}">Remove</button>` : ""}
         </span></li>`).join("")}</ul>
+      ${calibreLibs.map((c) => `<div class="calibre-leave">
+        <p><code>${esc(c.root)}</code> still holds a Calibre library${c.books ? ` (${c.books} ${c.books === 1 ? "book" : "books"})` : ""}.
+          <button class="btn btn-small" type="button" data-leave-calibre="${esc(c.root)}">Leave Calibre…</button></p>
+        <p class="field-hint">Loft keeps each book’s details as its own and files it the way it files new books: Author/Title/Title, or Series/Series #003 for a comic. Then Calibre’s files are deleted: metadata.db, and the metadata.opf and cover.jpg in each of its folders. Reading progress, ratings and shelves stay as they are.</p>
+      </div>`).join("")}
+      <p class="form-error" data-calibre-error role="alert" hidden></p>
       <form class="inline-form" data-add-dir novalidate>
         <label>Add a folder<input name="path" placeholder="/path/to/more/books" autocomplete="off" spellcheck="false"></label>
         <button class="btn" type="submit">Add folder</button>
@@ -360,6 +366,31 @@ export async function renderAdmin(main) {
       renderAdmin(main);
     }
   });
+  main.querySelectorAll("[data-leave-calibre]").forEach((b) => b.addEventListener("click", async () => {
+    const root = b.dataset.leaveCalibre;
+    if (!confirm(`Leave Calibre in ${root}?\n\nIts books’ files move to Loft’s own folders and names, and Calibre’s files there are deleted, for good. Other files are left where they are.`)) return;
+    const error = main.querySelector("[data-calibre-error]");
+    error.hidden = true;
+    b.disabled = true;
+    b.textContent = "Moving books…";
+    try {
+      const r = await api("/calibre/leave", { method: "POST", body: { root } });
+      if (r.failed.length) {
+        error.textContent = `${r.failed.length} ${r.failed.length === 1 ? "file" : "files"} couldn’t be moved, so Calibre’s library is still there: ${r.failed.slice(0, 3).map((f) => `${f.path} (${f.why})`).join("; ")}. Try again once that’s sorted.`;
+        error.hidden = false;
+        b.disabled = false;
+        b.textContent = "Leave Calibre…";
+        return;
+      }
+      saved(`Left Calibre: ${r.books} ${r.books === 1 ? "book" : "books"} filed the Loft way${r.left.length ? `; ${r.left.length} ${r.left.length === 1 ? "folder keeps" : "folders keep"} other files` : ""}`);
+      renderAdmin(main);
+    } catch (e) {
+      error.textContent = e.message;
+      error.hidden = false;
+      b.disabled = false;
+      b.textContent = "Leave Calibre…";
+    }
+  }));
   wireBrowse(main.querySelector("[data-add-dir]"), { already: lib.books_dirs });
   wireBrowse(main.querySelector("[data-inbox-form]"));
   const inboxError = main.querySelector("[data-inbox-error]");

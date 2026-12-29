@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2rc19",
+    "date": "2026-12-29",
+    "new": [
+      {"title": "Leave Calibre", "text": "In Library settings, a books folder that still holds a Calibre library can leave it: books keep their details, move to Loft’s own folders, and Calibre’s files are deleted."}
+    ],
+    "fixed": []
+  },
+  {
     "version": "0.2.2rc18",
     "date": "2026-12-29",
     "new": [],

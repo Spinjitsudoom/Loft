@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2rc19 (2026-12-29, test build)
+
+- **Leave Calibre…** in Library settings, for a books folder that still holds a Calibre library. Each
+  Calibre book keeps its details as Loft's own (scans no longer replace them) and its files move to
+  where Loft files books: Author/Title/Title, or Series/Series #003 for a comic. Then Calibre's files go:
+  metadata.db and its settings backup, and the metadata.opf and cover.jpg in each of its folders, with
+  the folders once empty. Other files are left alone. If a file can't be moved, Calibre's library is
+  kept and leaving again picks up where it stopped. Noted in the activity log.
+
 ## 0.2.2rc18 (2026-12-29, test build)
 
 - Library check: **Delete…** now works for books from a Calibre library too. The file is removed from

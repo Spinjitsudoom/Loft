@@ -1557,3 +1557,7 @@ input[type="range"][data-scrub]::-moz-range-thumb { width: 13px; height: 13px; b
 .inbox-up-actions:empty { display: none; }
 .lookup-silent { color: #e8a48a; }
 .lookup-cover-match { color: var(--brass); font-weight: 600; }
+.calibre-leave { margin: 0 0 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.calibre-leave p { margin: 0; }
+.calibre-leave .field-hint { margin-top: 6px; }
+.calibre-leave .btn { margin-left: 8px; }
