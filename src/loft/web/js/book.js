@@ -10,6 +10,7 @@ import { state } from "./main.js";
 import { wireDownload } from "./downloads.js";
 import { wireDiscussion } from "./discussion.js";
 import { searchTitle } from "./titles.js";
+import { removalPlan } from "./removal.js";
 import { trailFor, trailHTML, wireTrail } from "./trail.js";
 import { averageText } from "./pagejump.js";
 import { starsHTML, wireStars } from "./stars.js";
@@ -271,6 +272,46 @@ function layoutHTML(b) {
   </section>`;
 }
 
+// Each file, with a Delete that only marks it: marked files go when the admin saves.
+function filesFieldHTML(b) {
+  if (!b.files.length && !b.audio) return "";
+  const rows = b.files.length
+    ? b.files.map((f) => `<li class="edit-file" data-file-row="${f.id}">
+        <span class="edit-file-name">${icon("file")}${esc(f.name || f.format.toUpperCase())}</span>
+        <span class="file-size">${size(f.size)}</span>
+        <span class="edit-file-note" hidden>Deleted when you save</span>
+        <button class="btn btn-small" type="button" data-mark-file="${f.id}" aria-pressed="false">Delete</button></li>`).join("")
+    : `<li class="edit-file" data-file-row="recording">
+        <span class="edit-file-name">${icon("headphones")}Kept from LibriVox</span>
+        <span class="edit-file-note" hidden>Removed when you save</span>
+        <button class="btn btn-small" type="button" data-mark-file="recording" aria-pressed="false">Remove from library</button></li>`;
+  return `<section class="edit-files" aria-labelledby="edit-files-head">
+    <h2 class="edit-files-head" id="edit-files-head">${b.files.length > 1 ? "Files" : "File"}</h2>
+    <ul>${rows}</ul>
+    <p class="field-hint">Nothing is deleted until you save. Cancel keeps everything.</p></section>`;
+}
+
+function wireFileMarks(main) {
+  const marked = new Set();
+  const flags = { recording: false };
+  main.querySelectorAll("[data-mark-file]").forEach((button) => {
+    const label = button.textContent;
+    button.addEventListener("click", () => {
+      const key = button.dataset.markFile;
+      const on = button.getAttribute("aria-pressed") !== "true";
+      if (key === "recording") flags.recording = on;
+      else if (on) marked.add(Number(key));
+      else marked.delete(Number(key));
+      button.setAttribute("aria-pressed", String(on));
+      button.textContent = on ? "Keep" : label;
+      const row = button.closest("[data-file-row]");
+      row.classList.toggle("marked", on);
+      row.querySelector(".edit-file-note").hidden = !on;
+    });
+  });
+  return { marked, flags };
+}
+
 // Only what the admin actually changed is sent: each field sent is locked against later scans.
 function changedDetails(b, now) {
   const same = (key, a, c) => {
@@ -297,6 +338,7 @@ function renderEditor(main, b, coversFirst) {
     <form class="book-page-text edit-form" novalidate>
       <p class="edit-lede">Editing. What you change here is kept, even when the book’s file or Calibre changes.</p>
       ${detailFields(b)}
+      ${filesFieldHTML(b)}
       <div class="edit-actions">
         <button class="btn btn-primary" type="submit">Save changes</button>
         <a class="btn" href="${back}">Cancel</a>
@@ -314,6 +356,7 @@ function renderEditor(main, b, coversFirst) {
   const coverError = main.querySelector("[data-cover-error]");
   const fail = (box, message) => { box.textContent = message; box.hidden = false; };
   const comic = b.files.some((f) => f.layout);  // shown page by page: worth asking AniList too
+  const marks = wireFileMarks(main);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -321,10 +364,21 @@ function renderEditor(main, b, coversFirst) {
     formError.hidden = true;
     const button = form.querySelector("[type=submit]");
     button.disabled = true;
+    const removal = removalPlan(b, marks.marked, marks.flags.recording);
+    if (removal && !confirm(removal.confirm)) {
+      button.disabled = false;
+      return;
+    }
     try {
+      if (removal && removal.whole) {   // the book goes: its details needn't be saved first
+        await api(`/books/${b.id}`, { method: "DELETE" });
+        location.hash = "#/";
+        return;
+      }
       const changed = changedDetails(b, readDetails(form));
       if (Object.keys(changed).length) await api(`/books/${b.id}`, { method: "PATCH", body: changed });
       if (pickedCover) await api(`/books/${b.id}/cover/lookup`, { method: "POST", body: { url: pickedCover } });
+      if (removal) await api(`/books/${b.id}/files`, { method: "DELETE", body: { files: removal.files } });
       location.hash = back;
     } catch (err) {
       const left = showError(form, err.message);

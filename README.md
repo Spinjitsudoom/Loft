@@ -210,7 +210,8 @@ goes away when **Online lookups** are off.
   says is only a search: the cover itself still has to match.
 - **Autofill** looks new books up by themselves and fills in what's missing, only from a match it's
   sure of.
-- **Edit** on any book's page: details, cover, and for page books their layout.
+- **Edit** on any book's page: details, cover, and for page books their layout. Its Files list can
+  delete files you no longer want, or the whole book; nothing is deleted until you save.
 - **Library check** (Library settings): books without covers, authors or tags, damaged or
   protected files, possible duplicates, gaps in series. A file that won't open can be tried again
   or deleted from the disk (Calibre's own database isn't changed, so Calibre still lists it); they're also tried

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from pathlib import Path
 
 from . import fuzzy
 from .config import Config
@@ -192,9 +193,10 @@ def get_book(cfg: Config, book_id: int, user=None) -> dict | None:
         if row is None:
             return None
         files = []
-        for f in con.execute("SELECT id, format, size, layout FROM book_files WHERE book_id = ? ORDER BY format",
+        for f in con.execute("SELECT id, path, format, size, layout FROM book_files WHERE book_id = ? ORDER BY format",
                              (book_id,)):
-            entry = {"id": f["id"], "format": f["format"], "size": f["size"], "readable": readable(f["format"])}
+            entry = {"id": f["id"], "format": f["format"], "size": f["size"], "readable": readable(f["format"]),
+                     "name": Path(f["path"]).name}
             if entry["readable"] == "pages":
                 entry["layout"] = file_layout(f)
                 entry["arranged"] = is_arranged(f)  # the admin changed its page order or hid pages

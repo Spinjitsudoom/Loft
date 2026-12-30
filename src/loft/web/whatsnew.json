@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.2rc20",
+    "date": "2026-12-30",
+    "new": [
+      {"title": "Delete books and files", "text": "A book’s Edit page lists its files, each with Delete. Marked files are only deleted when you save, and deleting every file deletes the book."}
+    ],
+    "fixed": []
+  },
+  {
     "version": "0.2.2rc19",
     "date": "2026-12-29",
     "new": [

@@ -25,7 +25,7 @@ from .config import Config
 from .covers import cover_path
 from .db import session
 from .sanitize import chapter_html
-from . import activity, autofill, backups, comicmeta, covermatch, covertext, fixedpage, inbox, leavecalibre, loans, overview, ratings, updates
+from . import activity, autofill, backups, comicmeta, covermatch, covertext, fixedpage, inbox, leavecalibre, loans, overview, ratings, removing, updates
 from .scanner import Scanner, last_report
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -58,6 +58,10 @@ class AdminFlag(BaseModel):
 
 class NewPassword(BaseModel):
     password: str = ""
+
+
+class FileIds(BaseModel):
+    files: list[int]
 
 
 class CalibreRoot(BaseModel):
@@ -1071,6 +1075,24 @@ def create_app(cfg: Config, scan_on_start: bool = True) -> FastAPI:
             return {"name": check.delete_file(cfg, file_id, user_id=me.id)}
         except LookupError:
             raise HTTPException(404, "No such file")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/books/{book_id}/files")
+    def delete_book_files(book_id: int, body: FileIds, me: User = Depends(admin_user)):
+        try:
+            return removing.delete_files(cfg, book_id, body.files, user_id=me.id)
+        except LookupError:
+            raise HTTPException(404, "No such book")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/books/{book_id}")
+    def delete_whole_book(book_id: int, me: User = Depends(admin_user)):
+        try:
+            return removing.delete_book(cfg, book_id, user_id=me.id)
+        except LookupError:
+            raise HTTPException(404, "No such book")
         except ValueError as e:
             raise HTTPException(400, str(e))
 

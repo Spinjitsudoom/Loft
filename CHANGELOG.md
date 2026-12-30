@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2rc20 (2026-12-30, test build)
+
+- **Deleting books and files you no longer want**, from a book's Edit page. Its new Files list shows
+  each file with a Delete that only marks it: nothing is deleted until Save changes, and Cancel keeps
+  everything. Save asks first, then deletes the marked files from the disk for good, along with any
+  folder they leave empty. Deleting every file deletes the book, with its progress, ratings, shelves and
+  discussion. A kept LibriVox recording has Remove from library instead, which deletes nothing from
+  LibriVox. Noted in the activity log.
+
 ## 0.2.2rc19 (2026-12-29, test build)
 
 - **Leave Calibre…** in Library settings, for a books folder that still holds a Calibre library. Each
